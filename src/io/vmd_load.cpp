@@ -18,6 +18,7 @@
 #include "mikudancestudio/motion_files.hpp"
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/panel_controls.hpp"
+#include "../model/bone_name_lookup.hpp"
 #include "../model/selected_keys.hpp"
 #include "../window/edit_history.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
@@ -190,6 +191,10 @@ void ModelMotion::Apply(MMDApp& app, mdl::ModelRecord& model, const vmd::Header&
     mdl::ClearModelKeySelection(model);
     editor::EnableUndo(app.MainWindow());
 
+    // Resolve names through local indexes: a linear name scan per record
+    // is O(records x bones/morphs) on large motions. Unmatched names are
+    // skipped, as RegisterBoneKey/RegisterMorphKeyFromRecord did.
+    const auto boneIndex = bones.empty() ? mdl::NameIndex{} : mdl::BuildBoneNameIndex(model);
     ResetBoneKeyCursor(&model);
     for (const auto& frame : bones) {
         mdl::BoneClipboardRecord key{};
@@ -199,17 +204,20 @@ void ModelMotion::Apply(MMDApp& app, mdl::ModelRecord& model, const vmd::Header&
         std::memcpy(key.rotation, frame.rotation, sizeof key.rotation);
         key.physicsDisabled = frame.PhysicsDisabled();
         frame.DecodeControls(key.interpolation);
-        if (!RegisterBoneKey(&model, key, offset, 0))
+        const int bone = mdl::FindInNameIndex(boneIndex, key.name);
+        if (bone >= 0 && !RegisterBoneKeyAt(&model, key, offset, bone))
             break;
     }
 
+    const auto morphIndex = morphs.empty() ? mdl::NameIndex{} : mdl::BuildMorphNameIndex(model);
     ResetMorphKeyCursor(&model);
     for (const auto& frame : morphs) {
         mdl::MorphClipboardRecord key{};
         vmd::Header::CopyName(key.name, frame.name);
         key.frame = frame.frame;
         key.value = std::isfinite(frame.value) ? frame.value : 0.f;
-        if (!RegisterMorphKeyFromRecord(&model, key, offset))
+        const int morph = mdl::FindInNameIndex(morphIndex, key.name);
+        if (morph >= 0 && !RegisterMorphKeyAt(&model, key, offset, morph))
             break;
     }
     app.LastRegisteredFrame() = std::max(app.LastRegisteredFrame(), model.maxFrame);

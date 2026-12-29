@@ -337,6 +337,12 @@ bool RegisterBoneKey(mdl::ModelRecord* model, mdl::BoneClipboardRecord& rec, int
                                                  //  (VMD/paste buffer)
 bool RegisterMirroredBoneKey(mdl::ModelRecord* model, mdl::BoneClipboardRecord& rec,
                              int frameOffset);                // 0x0049E310
+// Index-resolved variants for bulk callers with a local name index
+// (src/model/bone_name_lookup.hpp); out-of-range index skips the record.
+bool RegisterBoneKeyAt(mdl::ModelRecord* model, mdl::BoneClipboardRecord& rec, int frameOffset,
+                       int boneIndex);
+bool RegisterMirroredBoneKeyAt(mdl::ModelRecord* model, mdl::BoneClipboardRecord& rec,
+                               int frameOffset, int boneIndex);
 void ResetBoneKeyCursor(mdl::ModelRecord* model);             // VA 0x004A4940
 void AppendBoneKeyToUndo(mdl::ModelRecord* model, int index); // VA 0x0049D410, was
                                                               // 0x49D410
@@ -411,6 +417,8 @@ void SaveEnhancedModel(MMDApp* app, const wchar_t* path);
 void ReloadTextureCache(D3DRenderer* renderer);
 bool RegisterMorphKeyFromRecord(mdl::ModelRecord* model, const mdl::MorphClipboardRecord& rec,
                                 int frameOffset);                            // VA 0x0049F190
+bool RegisterMorphKeyAt(mdl::ModelRecord* model, const mdl::MorphClipboardRecord& rec,
+                        int frameOffset, int morphIndex);
 void RegisterMorphKeyCurrent(mdl::ModelRecord* model, int morph, int frame); // 0x0049EEE0
 bool RegisterDisplayKeyFromRecord(mdl::ModelRecord* model, int frame, unsigned char view,
                                   int ikCount, const mdl::IkClipboardState* ikEntries, int selCount,

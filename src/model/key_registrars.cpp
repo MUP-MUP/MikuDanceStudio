@@ -132,9 +132,11 @@ int ResetMorphKeyCursor(mdl::ModelRecord* model) {
     return last * (sizeof(mdl::MorphKey) / sizeof(std::uint32_t));
 }
 
-bool RegisterBoneKey(mdl::ModelRecord* model, mdl::BoneClipboardRecord& rec, int frameOffset,
-                     unsigned char useSelected) {
-    const int index = useSelected ? model->selectedBone : mdl::FindNamedBone(*model, rec.name);
+// Index-resolved variants for bulk callers that resolve names through a
+// local mdl::NameIndex (see bone_name_lookup.hpp). An out-of-range index
+// is a skipped record, exactly as an unmatched name is in the wrappers.
+bool RegisterBoneKeyAt(mdl::ModelRecord* model, mdl::BoneClipboardRecord& rec, int frameOffset,
+                       int index) {
     if (index < 0 || static_cast<std::uint32_t>(index) >= model->boneCount)
         return true;
     if (!mdl::ConstrainBoneRotation(*model, model->boneTable[index], rec.rotation))
@@ -142,12 +144,15 @@ bool RegisterBoneKey(mdl::ModelRecord* model, mdl::BoneClipboardRecord& rec, int
     return StoreBoneKey(*model, index, rec, frameOffset, false);
 }
 
-bool RegisterMirroredBoneKey(mdl::ModelRecord* model, mdl::BoneClipboardRecord& rec,
-                             int frameOffset) {
-    int boneIdx = mdl::FindOppositeBone(*model, rec.name);
-    if (boneIdx < 0)
-        boneIdx = mdl::FindNamedBone(*model, rec.name);
-    if (boneIdx < 0)
+bool RegisterBoneKey(mdl::ModelRecord* model, mdl::BoneClipboardRecord& rec, int frameOffset,
+                     unsigned char useSelected) {
+    const int index = useSelected ? model->selectedBone : mdl::FindNamedBone(*model, rec.name);
+    return RegisterBoneKeyAt(model, rec, frameOffset, index);
+}
+
+bool RegisterMirroredBoneKeyAt(mdl::ModelRecord* model, mdl::BoneClipboardRecord& rec,
+                               int frameOffset, int boneIdx) {
+    if (boneIdx < 0 || static_cast<std::uint32_t>(boneIdx) >= model->boneCount)
         return true;
     const auto& bone = model->boneTable[boneIdx];
     if (mdl::HasFixedRotationAxis(bone)) {
@@ -186,6 +191,14 @@ bool RegisterMirroredBoneKey(mdl::ModelRecord* model, mdl::BoneClipboardRecord& 
     return StoreBoneKey(*model, boneIdx, rec, frameOffset, true);
 }
 
+bool RegisterMirroredBoneKey(mdl::ModelRecord* model, mdl::BoneClipboardRecord& rec,
+                             int frameOffset) {
+    int boneIdx = mdl::FindOppositeBone(*model, rec.name);
+    if (boneIdx < 0)
+        boneIdx = mdl::FindNamedBone(*model, rec.name);
+    return RegisterMirroredBoneKeyAt(model, rec, frameOffset, boneIdx);
+}
+
 void RegisterMorphKeyCurrent(mdl::ModelRecord* model, int morph, int frame) {
     if (!model || !model->morphs || morph < 0 || (model->physicsMode != 2 && morph == 0))
         return;
@@ -195,17 +208,24 @@ void RegisterMorphKeyCurrent(mdl::ModelRecord* model, int morph, int frame) {
         key->value = model->morphs[morph].value;
 }
 
+bool RegisterMorphKeyAt(mdl::ModelRecord* model, const mdl::MorphClipboardRecord& rec,
+                        int frameOffset, int morphIndex) {
+    if (morphIndex < 0 || static_cast<std::uint32_t>(morphIndex) >= model->morphCount)
+        return true;
+    auto* key = RegisterFrame(*model, model->morphKeys, mdl::kMorphKeyCapacity,
+                              model->searchCursor, static_cast<std::uint32_t>(morphIndex),
+                              rec.frame + frameOffset);
+    if (!key)
+        return false;
+    key->value = rec.value;
+    return true;
+}
+
 bool RegisterMorphKeyFromRecord(mdl::ModelRecord* model, const mdl::MorphClipboardRecord& rec,
                                 int frameOffset) {
     for (std::uint32_t i = 0; i < model->morphCount; ++i) {
-        if (std::strcmp(rec.name, model->morphs[i].name) != 0)
-            continue;
-        auto* key = RegisterFrame(*model, model->morphKeys, mdl::kMorphKeyCapacity,
-                                  model->searchCursor, i, rec.frame + frameOffset);
-        if (!key)
-            return false;
-        key->value = rec.value;
-        break;
+        if (std::strcmp(rec.name, model->morphs[i].name) == 0)
+            return RegisterMorphKeyAt(model, rec, frameOffset, static_cast<int>(i));
     }
     return true;
 }

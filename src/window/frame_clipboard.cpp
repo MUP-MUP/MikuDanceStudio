@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <unordered_map>
 
 #include "mikudancestudio/accessory_layout.hpp"
 #include "mikudancestudio/global_key_layout.hpp"
@@ -22,6 +24,7 @@
 #include "frame_key_selection.hpp"
 #include "model_frame_records.hpp"
 #include "window_commands.hpp"
+#include "../model/bone_name_lookup.hpp"
 #include "../model/global_key_values.hpp"
 
 namespace mikudancestudio {
@@ -165,22 +168,48 @@ void PasteModelFrames(MMDApp& app, HWND hwnd, PasteMode mode) {
     } else {
         std::memset(model.keyVisitMap, 0, sizeof model.keyVisitMap);
     }
+    // Resolve names through a local index instead of a linear scan per
+    // record. SelectedTarget pastes onto the selected bone and needs no
+    // name lookup. Mirror resolution (opposite bone, else same name) is
+    // cached per distinct clipboard name; it only depends on the model's
+    // bone names, which registration does not change.
+    const auto boneIndex = counts.bones && mode != PasteMode::SelectedTarget
+                               ? mdl::BuildBoneNameIndex(model)
+                               : mdl::NameIndex{};
+    std::unordered_map<std::string, int> mirrorIndex;
     ResetBoneKeyCursor(&model);
     for (std::uint32_t i = 0; i < counts.bones; ++i) {
         // Fixed-axis correction may change the input quaternion. Keep the clipboard reusable.
         auto key = app.BoneClipboard()[i];
-        const bool ok =
-            mode == PasteMode::Mirror
-                ? RegisterMirroredBoneKey(&model, key, frame)
-                : RegisterBoneKey(&model, key, frame, mode == PasteMode::SelectedTarget);
+        bool ok = true;
+        if (mode == PasteMode::Mirror) {
+            const auto [cached, inserted] = mirrorIndex.try_emplace(key.name, -1);
+            if (inserted) {
+                int bone = mdl::FindOppositeBone(model, key.name);
+                if (bone < 0)
+                    bone = mdl::FindInNameIndex(boneIndex, key.name);
+                cached->second = bone;
+            }
+            ok = RegisterMirroredBoneKeyAt(&model, key, frame, cached->second);
+        } else if (mode == PasteMode::SelectedTarget) {
+            ok = RegisterBoneKey(&model, key, frame, 1);
+        } else {
+            const int bone = mdl::FindInNameIndex(boneIndex, key.name);
+            ok = bone < 0 || RegisterBoneKeyAt(&model, key, frame, bone);
+        }
         if (!ok)
             break;
     }
     if (mode == PasteMode::Normal) {
+        const auto morphIndex =
+            counts.morphs ? mdl::BuildMorphNameIndex(model) : mdl::NameIndex{};
         ResetMorphKeyCursor(&model);
-        for (std::uint32_t i = 0; i < counts.morphs; ++i)
-            if (!RegisterMorphKeyFromRecord(&model, app.MorphClipboard()[i], frame))
+        for (std::uint32_t i = 0; i < counts.morphs; ++i) {
+            const auto& key = app.MorphClipboard()[i];
+            const int morph = mdl::FindInNameIndex(morphIndex, key.name);
+            if (morph >= 0 && !RegisterMorphKeyAt(&model, key, frame, morph))
                 break;
+        }
         ResetDisplayKeyCursor(&model);
         for (std::uint32_t i = 0; i < counts.displays; ++i) {
             auto& key = app.DisplayClipboard()[i];

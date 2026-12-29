@@ -12,6 +12,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 #include "../render/camera.hpp"
 #include "mikudancestudio/accessory_layout.hpp"
@@ -241,17 +245,44 @@ static const char kJpAllBone[] =
 static const char kJpSelBone[] = "\x91\x49\x91\xF0\xCE\xDE\xB0\xDD";   // selected bones
 static const char kJpSelFacial[] = "\x91\x49\x91\xF0\x95\x5C\x8F\xEE"; // selected morphs
 
-template <class Key> static void MarkFrameSelected(Key* keys, std::uint32_t frame) {
-    auto& key = keys[mdl::FindKeyAtOrAfter(keys, frame)];
-    if (key.frame == frame)
-        key.selected = 1;
+// Column selection sync helpers. The original implementation searched
+// every track from its head for every selected key (O(selected x tracks x
+// track length)). Instead, collect the selected frames first, then walk
+// each track chain once, marking keys whose frame was selected elsewhere.
+// Only chain-reachable keys are marked, as with the head searches: a pool
+// scan would also mark free slots (frame 0) and unlinked keys. Track
+// chains are sorted with unique frames, which the head searches already
+// assumed; the previous-frame check keeps duplicate-frame marking to the
+// first key of the track, matching FindKeyAtOrAfter.
+using FrameSet = std::unordered_set<std::uint32_t>;
+
+template <class Key, class IsSelected>
+static void CollectSelectedFrames(const Key* keys, std::size_t capacity, IsSelected isSelected,
+                                  FrameSet& frames) {
+    for (std::size_t i = 0; i < capacity; ++i) {
+        if (isSelected(keys[i]))
+            frames.insert(keys[i].frame);
+    }
 }
 
-template <class Key>
-static void MarkModelFrame(Key* keys, std::uint32_t head, std::uint32_t frame) {
-    auto& key = keys[mdl::FindKeyAtOrAfter(keys, frame, head)];
-    if (key.frame == frame)
-        key.allocated = 1;
+template <class Key, class ShouldMark, class Mark>
+static void MarkTrackFrames(Key* keys, std::uint32_t head, std::size_t capacity,
+                            ShouldMark shouldMark, Mark mark) {
+    std::uint32_t index = head;
+    std::uint32_t previousFrame = 0;
+    bool havePrevious = false;
+    // The step bound also terminates a corrupt cyclic chain, where the
+    // head searches would loop forever.
+    for (std::size_t steps = 0; steps < capacity; ++steps) {
+        auto& key = keys[index];
+        if ((!havePrevious || key.frame != previousFrame) && shouldMark(key.frame))
+            mark(key);
+        previousFrame = key.frame;
+        havePrevious = true;
+        if (!key.next || key.next >= capacity)
+            break;
+        index = key.next;
+    }
 }
 
 // 0x530C10: "Delete model: %s.\nAll of the model's frame data will also be deleted.\n
@@ -398,55 +429,90 @@ static void SelectKeyframesInRange(MMDApp* app, HWND hwnd) {
 }
 
 static void SyncModelSelection(mdl::ModelRecord& model) {
-    const auto extend = [&model](auto* keys, std::size_t capacity, bool includeDisplay) {
-        for (std::size_t slot = 0; slot < capacity; ++slot) {
-            if (!keys[slot].allocated)
-                continue;
-            const auto frame = keys[slot].frame;
-            for (std::uint32_t i = 0; i < model.boneCount; ++i)
-                MarkModelFrame(model.boneKeys, i, frame);
-            for (std::uint32_t i = 0; i < model.morphCount; ++i)
-                MarkModelFrame(model.morphKeys, i, frame);
-            if (includeDisplay)
-                MarkModelFrame(model.displayKeys, 0, frame);
-        }
+    // Bone/morph selections extend to bone, morph and display tracks;
+    // display selections extend only to bone and morph tracks (the
+    // original includeDisplay=false for the display pass). Keep the two
+    // frame sets separate to preserve that asymmetry.
+    const auto allocated = [](const auto& key) { return key.allocated != 0; };
+    FrameSet boneMorphFrames;
+    CollectSelectedFrames(model.boneKeys, mdl::kBoneKeyCapacity, allocated, boneMorphFrames);
+    CollectSelectedFrames(model.morphKeys, mdl::kMorphKeyCapacity, allocated, boneMorphFrames);
+    FrameSet anyFrames = boneMorphFrames;
+    CollectSelectedFrames(model.displayKeys, mdl::kDisplayKeyCapacity, allocated, anyFrames);
+    if (anyFrames.empty())
+        return;
+
+    const auto inAny = [&anyFrames](std::uint32_t frame) {
+        return anyFrames.find(frame) != anyFrames.end();
     };
-    extend(model.boneKeys, mdl::kBoneKeyCapacity, true);
-    extend(model.morphKeys, mdl::kMorphKeyCapacity, true);
-    extend(model.displayKeys, mdl::kDisplayKeyCapacity, false);
+    const auto inBoneMorph = [&boneMorphFrames](std::uint32_t frame) {
+        return boneMorphFrames.find(frame) != boneMorphFrames.end();
+    };
+    const auto mark = [](auto& key) { key.allocated = 1; };
+    for (std::uint32_t i = 0; i < model.boneCount; ++i)
+        MarkTrackFrames(model.boneKeys, i, mdl::kBoneKeyCapacity, inAny, mark);
+    for (std::uint32_t i = 0; i < model.morphCount; ++i)
+        MarkTrackFrames(model.morphKeys, i, mdl::kMorphKeyCapacity, inAny, mark);
+    MarkTrackFrames(model.displayKeys, 0, mdl::kDisplayKeyCapacity, inBoneMorph, mark);
 }
 
 static void SyncGlobalSelection(MMDApp& app) {
-    using Track = TimelineSelectionBand;
-    const auto extend = [&app](const auto& key, Track source, int sourceSlot = -1) {
-        if (!key.selected)
-            return;
-        if (source != Track::Camera)
-            MarkFrameSelected(app.CameraKeys(), key.frame);
-        if (source != Track::Light)
-            MarkFrameSelected(app.LightKeys(), key.frame);
-        if (source != Track::SelfShadow)
-            MarkFrameSelected(app.ShadowKeys(), key.frame);
-        if (source != Track::Gravity)
-            MarkFrameSelected(app.GravityKeys(), key.frame);
-        for (int slot = 0; slot < mdl::kAccessorySlotCount; ++slot) {
-            if (slot != sourceSlot && app.AccessorySlot(slot))
-                MarkFrameSelected(app.AccessoryKeys(slot), key.frame);
-        }
+    // A selected key extends to every other track, not its own. Record,
+    // per frame, how many track families selected it and (if only one)
+    // which, so each track is marked exactly when another family
+    // selected that frame. Families: camera, light, self-shadow,
+    // gravity, then one per existing accessory slot.
+    const auto selected = [](const auto& key) { return key.selected != 0; };
+    std::vector<FrameSet> familyFrames;
+    const auto collect = [&familyFrames, &selected](const auto* keys) {
+        FrameSet frames;
+        CollectSelectedFrames(keys, mdl::kTimelineKeyCapacity, selected, frames);
+        familyFrames.push_back(std::move(frames));
     };
-    for (std::size_t i = 0; i < mdl::kTimelineKeyCapacity; ++i) {
-        extend(app.CameraKeys()[i], Track::Camera);
-        extend(app.LightKeys()[i], Track::Light);
-        extend(app.ShadowKeys()[i], Track::SelfShadow);
-        extend(app.GravityKeys()[i], Track::Gravity);
-    }
+    collect(app.CameraKeys());
+    collect(app.LightKeys());
+    collect(app.ShadowKeys());
+    collect(app.GravityKeys());
+    std::vector<int> accessorySlots;
     for (int slot = 0; slot < mdl::kAccessorySlotCount; ++slot) {
         if (!app.AccessorySlot(slot))
             continue;
-        auto* keys = app.AccessoryKeys(slot);
-        for (std::size_t i = 0; i < mdl::kTimelineKeyCapacity; ++i)
-            extend(keys[i], Track::Accessory, slot);
+        accessorySlots.push_back(slot);
+        collect(app.AccessoryKeys(slot));
     }
+
+    struct FrameSources {
+        int families = 0;
+        int onlyFamily = -1;
+    };
+    std::unordered_map<std::uint32_t, FrameSources> sources;
+    for (std::size_t family = 0; family < familyFrames.size(); ++family) {
+        for (const auto frame : familyFrames[family]) {
+            auto& entry = sources[frame];
+            ++entry.families;
+            entry.onlyFamily = static_cast<int>(family);
+        }
+    }
+    if (sources.empty())
+        return;
+
+    const auto mark = [](auto& key) { key.selected = 1; };
+    const auto markTrack = [&sources, &mark](auto* keys, int family) {
+        MarkTrackFrames(
+            keys, 0, mdl::kTimelineKeyCapacity,
+            [&sources, family](std::uint32_t frame) {
+                const auto it = sources.find(frame);
+                return it != sources.end() &&
+                       (it->second.families > 1 || it->second.onlyFamily != family);
+            },
+            mark);
+    };
+    markTrack(app.CameraKeys(), 0);
+    markTrack(app.LightKeys(), 1);
+    markTrack(app.ShadowKeys(), 2);
+    markTrack(app.GravityKeys(), 3);
+    for (std::size_t i = 0; i < accessorySlots.size(); ++i)
+        markTrack(app.AccessoryKeys(accessorySlots[i]), static_cast<int>(i) + 4);
 }
 
 static void SyncKeyframeSelection(MMDApp* app) {

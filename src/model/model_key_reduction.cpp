@@ -1,6 +1,8 @@
 #include "mikudancestudio/model.hpp"
 #include "selected_keys.hpp"
 
+#include <vector>
+
 namespace mikudancestudio::mdl {
 namespace {
 bool SamePose(const BoneKey& a, const BoneKey& b) {
@@ -102,46 +104,91 @@ std::int32_t MarkRedundantModelKeys(ModelRecord& model) {
 
 
 namespace {
+// Selected keys only: `allocated` is both the timeline selection flag on
+// entry and the deletion mark DeleteMarkedModelKeys consumes, so the
+// keys to delete are collected first and only written back (after
+// clearing every selection flag, including categories the dialog did
+// not enable and display keys, which the deletion backend would
+// otherwise delete too) when at least one key is actually thinned.
+// With nothing to delete the selection is left untouched.
+//
+// Per track the sequence is the selected keys in track order, counting
+// the track root (frame-0 key) when it is selected; unselected keys
+// neither count toward the interval nor are ever marked. The first and
+// last selected keys are kept, as is every (interval + 1)-th selected
+// key (interval 1 = delete every other selected key).
 template <class Key>
-std::int32_t MarkThinnedTrack(Key* keys, std::uint32_t root, int interval) {
-    // Collect non-root keys in track order; keep first/last and every
-    // (interval + 1)-th key (interval 1 = delete every other key).
+void CollectThinnedTrack(const Key* keys, std::size_t capacity, std::uint32_t root,
+                         int interval, std::int32_t& selected,
+                         std::vector<std::uint32_t>& toDelete) {
+    if (!keys || root >= capacity)
+        return;
     std::int32_t total = 0;
-    for (auto i = keys[root].next; i != 0; i = keys[i].next)
-        ++total;
-    if (total <= 2)
-        return 0;
-    std::int32_t marked = 0;
-    std::int32_t position = 0;
-    for (auto i = keys[root].next; i != 0; i = keys[i].next, ++position) {
-        if (position == 0 || position == total - 1)
-            continue;
-        if (position % (interval + 1) != 0) {
-            keys[i].allocated = 1;
-            ++marked;
-        }
+    std::size_t visited = 0;
+    for (std::uint32_t i = root; visited <= capacity; ++visited) {
+        if (keys[i].allocated)
+            ++total;
+        const std::uint32_t next = keys[i].next;
+        if (next == 0 || next >= capacity)
+            break;
+        i = next;
     }
-    return marked;
+    selected += total;
+    if (total <= 2)
+        return;
+    std::int32_t position = 0;
+    visited = 0;
+    for (std::uint32_t i = root; visited <= capacity; ++visited) {
+        if (keys[i].allocated) {
+            if (position != 0 && position != total - 1 &&
+                position % (interval + 1) != 0)
+                toDelete.push_back(i);
+            ++position;
+        }
+        const std::uint32_t next = keys[i].next;
+        if (next == 0 || next >= capacity)
+            break;
+        i = next;
+    }
 }
 } // namespace
 
+// Returns the number marked for deletion, 0 when selected keys exist
+// but none are thinned, or -1 when no eligible key is selected (the
+// enabled categories only; display keys never count). On 0/-1 the
+// selection is unchanged.
 std::int32_t MarkThinnedModelKeys(ModelRecord& model, int interval, bool bones, bool morphs) {
     if (interval < 1)
         interval = 1;
-    ClearModelKeySelection(model);
-    std::int32_t marked = 0;
-    if (bones) {
+    if (interval > 1000000)
+        interval = 1000000;
+    std::int32_t selected = 0;
+    std::vector<std::uint32_t> boneSlots;
+    std::vector<std::uint32_t> morphSlots;
+    if (bones && model.boneTable) {
         for (std::uint32_t bone = 0; bone < model.boneCount; ++bone) {
             const BoneType type = model.boneTable[bone].type;
             if (type == BoneType::InertTip || type == BoneType::Effector)
                 continue;
-            marked += MarkThinnedTrack(model.boneKeys, bone, interval);
+            CollectThinnedTrack(model.boneKeys, kBoneKeyCapacity, bone, interval, selected,
+                                boneSlots);
         }
     }
     if (morphs) {
         for (std::uint32_t morph = 0; morph < model.morphCount; ++morph)
-            marked += MarkThinnedTrack(model.morphKeys, morph, interval);
+            CollectThinnedTrack(model.morphKeys, kMorphKeyCapacity, morph, interval, selected,
+                                morphSlots);
     }
+    if (selected == 0)
+        return -1;
+    const auto marked = static_cast<std::int32_t>(boneSlots.size() + morphSlots.size());
+    if (marked == 0)
+        return 0;
+    ClearModelKeySelection(model);
+    for (const std::uint32_t slot : boneSlots)
+        model.boneKeys[slot].allocated = 1;
+    for (const std::uint32_t slot : morphSlots)
+        model.morphKeys[slot].allocated = 1;
     return marked;
 }
 

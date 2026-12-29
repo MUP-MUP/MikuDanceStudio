@@ -13,6 +13,7 @@
 #include "mikudancestudio/ported_funcs.hpp"
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/panel_controls.hpp"
+#include "../model/bone_name_lookup.hpp"
 #include "../model/selected_keys.hpp"
 #include "model_frame_records.hpp"
 
@@ -66,18 +67,22 @@ struct FrameRange {
 void Reinsert(MMDApp& app, mdl::ModelRecord& model, ClipboardBuffer<mdl::BoneClipboardRecord>& keys,
               int start) {
     BeginRangeScaleBoneUndo(&model, app.CurrentFrame(), static_cast<int>(keys.size()));
+    const auto boneIndex = keys.size() ? mdl::BuildBoneNameIndex(model) : mdl::NameIndex{};
     ResetBoneKeyCursor(&model);
     for (std::uint32_t i = 0; i < keys.size(); ++i) {
-        if (!RegisterBoneKey(&model, keys[i], start, 0))
+        const int bone = mdl::FindInNameIndex(boneIndex, keys[i].name);
+        if (bone >= 0 && !RegisterBoneKeyAt(&model, keys[i], start, bone))
             break;
     }
 }
 
 void Reinsert(MMDApp&, mdl::ModelRecord& model, ClipboardBuffer<mdl::MorphClipboardRecord>& keys,
               int start) {
+    const auto morphIndex = keys.size() ? mdl::BuildMorphNameIndex(model) : mdl::NameIndex{};
     ResetMorphKeyCursor(&model);
     for (std::uint32_t i = 0; i < keys.size(); ++i) {
-        if (!RegisterMorphKeyFromRecord(&model, keys[i], start))
+        const int morph = mdl::FindInNameIndex(morphIndex, keys[i].name);
+        if (morph >= 0 && !RegisterMorphKeyAt(&model, keys[i], start, morph))
             break;
     }
 }

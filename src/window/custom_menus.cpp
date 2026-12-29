@@ -13,6 +13,7 @@
 #include <commctrl.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <map>
 #include <cstdio>
 #include <cstdlib>
@@ -443,9 +444,25 @@ bool IsDynamicRecentSubmenu(HMENU submenu, const wchar_t* label) {
 
 
 // ---- auto-backup (Data\autosave.txt: interval minutes, 0 = off) ----
+// A backup is skipped when nothing changed since the last backup or
+// manual save. SceneModified() alone cannot tell: it is a boolean, a
+// backup does not clear it (the project is still unsaved), and further
+// edits while it is already 1 leave it 1. So the baseline is either
+// "clean" (SceneModified()==0 observed: manual save / load, which also
+// resets the interval timer) or a fingerprint of the document taken
+// when the last backup was written; at the next due time the backup
+// only runs if the fingerprint differs. The fingerprint is computed
+// only when a backup is due, never on the 30 s timer tick itself.
 int g_autosaveMinutes = -1; // loaded lazily; default 5
-ULONGLONG g_lastBackupTick = 0;
+ULONGLONG g_lastBackupTick = 0; // last backup / skip check / observed save
 constexpr UINT_PTR kAutosaveTimerId = 0xAB01;
+bool g_backupBaselineValid = false; // fingerprint below is usable
+bool g_backupBaselineClean = false; // baseline is a manual save / load
+std::wstring g_backupBaselineProject;
+std::uint64_t g_backupBaselineHash = 0;
+bool g_lastSeenValid = false; // for detecting the save/load transition
+bool g_lastSeenModified = false;
+std::wstring g_lastSeenProject;
 
 int LoadAutosaveMinutes(MMDApp& app) {
     if (g_autosaveMinutes >= 0)
@@ -493,6 +510,227 @@ void PruneBackups(const std::wstring& dir, const std::wstring& prefix) {
         DeleteFileW((dir + L"\\" + names[i]).c_str());
 }
 
+// FNV-1a fingerprint of the document content a PMM backup would hold:
+// every model/accessory slot, all bone/morph/display keys, the global
+// camera/light/shadow/gravity and accessory key tracks, plus the
+// current (possibly unregistered) bone pose and morph values.
+// Deliberately excluded: key selection flags, slot indices of keys
+// (undo may reallocate identical keys elsewhere), the current frame
+// and view/edit state -- changing only those does not force a backup,
+// while any key/pose/model/accessory change does. A 64-bit hash
+// collision would have to coincide with an otherwise unchanged
+// document to skip a backup.
+struct Fingerprint {
+    std::uint64_t hash = 14695981039346656037ull;
+    void Mix(const void* data, std::size_t size) {
+        const auto* bytes = static_cast<const std::uint8_t*>(data);
+        for (std::size_t i = 0; i < size; ++i) {
+            hash ^= bytes[i];
+            hash *= 1099511628211ull;
+        }
+    }
+    void U32(std::uint32_t value) { Mix(&value, sizeof(value)); }
+    void I32(std::int32_t value) { Mix(&value, sizeof(value)); }
+    void F32(float value) { Mix(&value, sizeof(value)); }
+    void Tag(std::uint32_t value) { U32(0x9E3779B9u ^ value); }
+    void CStr(const char* text, std::size_t capacity) {
+        std::size_t size = 0;
+        while (size < capacity && text[size] != '\0')
+            ++size;
+        Mix(text, size);
+        Tag(0xC57u);
+    }
+    void WStr(const wchar_t* text, std::size_t capacity) {
+        std::size_t size = 0;
+        while (size < capacity && text[size] != L'\0')
+            ++size;
+        Mix(text, size * sizeof(wchar_t));
+        Tag(0xA57u);
+    }
+};
+
+template <class Key, class MixKey>
+void MixKeyTrack(Fingerprint& print, const Key* keys, std::size_t capacity,
+                 std::uint32_t root, MixKey mixKey) {
+    print.Tag(root);
+    if (!keys || root >= capacity) {
+        print.Tag(0xE11u);
+        return;
+    }
+    std::uint32_t count = 0;
+    std::size_t visited = 0;
+    for (std::uint32_t i = root; visited <= capacity; ++visited) {
+        mixKey(print, keys[i]);
+        ++count;
+        const std::uint32_t next = keys[i].next;
+        if (next == 0 || next >= capacity)
+            break;
+        i = next;
+    }
+    print.U32(count);
+}
+
+std::uint64_t DocumentFingerprint(MMDApp& app) {
+    Fingerprint print;
+    print.U32(app.state.blackBackgroundEnabled);
+    print.U32(app.GroundShadowEnabled());
+    for (int slot = 0; slot < kModelSlotCount; ++slot) {
+        const auto* model = app.ModelSlot(slot);
+        print.Tag(static_cast<std::uint32_t>(slot));
+        if (!model) {
+            print.Tag(0x0u);
+            continue;
+        }
+        print.CStr(model->name, sizeof(model->name));
+        print.CStr(model->nameEn, sizeof(model->nameEn));
+        print.WStr(model->path, sizeof(model->path) / sizeof(model->path[0]));
+        print.U32(model->boneCount);
+        print.U32(model->morphCount);
+        print.U32(model->ikChainCount);
+        print.U32(model->boneOrderCount);
+        print.U32(model->maxFrame);
+        print.U32(model->comboSelIndex);
+        print.U32(model->comboSelIndex2);
+        print.U32(model->displayState);
+        print.U32(model->additiveBlend);
+        print.U32(model->shadowEnabled);
+        print.U32(model->physicsMode);
+        print.F32(model->edgeScale);
+        // Undo cursors move on undoable edits even when the resulting
+        // keys happen to be identical; including them only ever causes
+        // an extra backup, never a missed one.
+        print.U32(model->undoState[0]);
+        print.U32(model->undoState[1]);
+        if (model->boneTable) {
+            for (std::uint32_t i = 0; i < model->boneCount; ++i) {
+                const auto& bone = model->boneTable[i];
+                for (float value : bone.trans)
+                    print.F32(value);
+                for (float value : bone.rotQuat)
+                    print.F32(value);
+            }
+        }
+        if (model->morphs) {
+            for (std::uint32_t i = 0; i < model->morphCount; ++i)
+                print.F32(model->morphs[i].value);
+        }
+        for (std::uint32_t bone = 0; bone < model->boneCount; ++bone) {
+            MixKeyTrack(print, model->boneKeys, mdl::kBoneKeyCapacity, bone,
+                        [](Fingerprint& p, const mdl::BoneKey& key) {
+                            p.U32(key.frame);
+                            p.Mix(key.interpolation, sizeof(key.interpolation));
+                            for (float value : key.position)
+                                p.F32(value);
+                            for (float value : key.rotation)
+                                p.F32(value);
+                            p.U32(key.physicsDisabled);
+                        });
+        }
+        for (std::uint32_t morph = 0; morph < model->morphCount; ++morph) {
+            MixKeyTrack(print, model->morphKeys, mdl::kMorphKeyCapacity, morph,
+                        [](Fingerprint& p, const mdl::MorphKey& key) {
+                            p.U32(key.frame);
+                            p.F32(key.value);
+                        });
+        }
+        MixKeyTrack(print, model->displayKeys, mdl::kDisplayKeyCapacity, 0,
+                    [model](Fingerprint& p, const mdl::DisplayKey& key) {
+                        p.U32(key.frame);
+                        p.U32(key.visible);
+                        const std::uint32_t ikCount = std::min(model->ikChainCount, 100000u);
+                        if (const auto* ik = mdl::IkStates(key))
+                            p.Mix(ik, ikCount);
+                        else
+                            p.Tag(0x1Cu);
+                        const std::uint32_t orderCount =
+                            std::min(model->boneOrderCount, 100000u);
+                        if (const auto* selectors = mdl::SelectorStates(key)) {
+                            for (std::uint32_t i = 0; i < orderCount; ++i) {
+                                p.I32(selectors[i].modelIndex);
+                                p.I32(selectors[i].boneIndex);
+                            }
+                        } else {
+                            p.Tag(0x5Eu);
+                        }
+                    });
+    }
+    MixKeyTrack(print, app.CameraKeys(), mdl::kTimelineKeyCapacity, 0,
+                [](Fingerprint& p, const mdl::CameraKey& key) {
+                    p.U32(key.frame);
+                    p.F32(key.distance);
+                    for (float value : key.eye)
+                        p.F32(value);
+                    for (float value : key.target)
+                        p.F32(value);
+                    p.Mix(key.interpolation, sizeof(key.interpolation));
+                    p.U32(key.perspective);
+                    p.I32(key.fov);
+                    p.I32(key.parentModel);
+                    p.I32(key.parentBone);
+                });
+    MixKeyTrack(print, app.LightKeys(), mdl::kTimelineKeyCapacity, 0,
+                [](Fingerprint& p, const mdl::LightKey& key) {
+                    p.U32(key.frame);
+                    for (float value : key.direction)
+                        p.F32(value);
+                    for (float value : key.color)
+                        p.F32(value);
+                });
+    MixKeyTrack(print, app.ShadowKeys(), mdl::kTimelineKeyCapacity, 0,
+                [](Fingerprint& p, const mdl::SelfShadowKey& key) {
+                    p.U32(key.frame);
+                    p.U32(key.mode);
+                    p.F32(key.distance);
+                });
+    MixKeyTrack(print, app.GravityKeys(), mdl::kTimelineKeyCapacity, 0,
+                [](Fingerprint& p, const mdl::GravityKey& key) {
+                    p.U32(key.frame);
+                    p.F32(key.acceleration);
+                    for (float value : key.direction)
+                        p.F32(value);
+                    p.I32(key.noise);
+                    p.U32(key.noiseEnabled);
+                });
+    for (int slot = 0; slot < mdl::kAccessorySlotCount; ++slot) {
+        const auto* accessory = app.AccessorySlot(slot);
+        print.Tag(0xACC000u + static_cast<std::uint32_t>(slot));
+        if (!accessory) {
+            print.Tag(0x0u);
+            continue;
+        }
+        print.CStr(accessory->name, sizeof(accessory->name));
+        print.WStr(accessory->sourcePath,
+                   sizeof(accessory->sourcePath) / sizeof(accessory->sourcePath[0]));
+        print.U32(accessory->visible);
+        for (float value : accessory->position)
+            print.F32(value);
+        for (float value : accessory->rotation)
+            print.F32(value);
+        print.F32(accessory->scale);
+        print.I32(accessory->parentModel);
+        print.I32(accessory->parentBone);
+        print.U32(accessory->shadowEnabled);
+        print.U32(accessory->order);
+        print.U32(accessory->additiveBlend);
+        print.F32(accessory->opacity);
+        MixKeyTrack(print, app.AccessoryKeys(slot), mdl::kTimelineKeyCapacity, 0,
+                    [](Fingerprint& p, const mdl::AccessoryKey& key) {
+                        p.U32(key.frame);
+                        p.U32(key.visible);
+                        p.U32(key.shadowEnabled);
+                        p.I32(key.parentModel);
+                        p.I32(key.parentBone);
+                        for (float value : key.position)
+                            p.F32(value);
+                        for (float value : key.rotation)
+                            p.F32(value);
+                        p.F32(key.scale);
+                        p.F32(key.opacity);
+                    });
+    }
+    return print.hash;
+}
+
 } // namespace
 
 void TickAutoBackup(MMDApp* app) {
@@ -502,24 +740,66 @@ void TickAutoBackup(MMDApp* app) {
     if (minutes <= 0)
         return;
     const ULONGLONG now = GetTickCount64();
+    const wchar_t* projectName = app->EnvFileName();
+    const std::wstring project = projectName ? projectName : L"";
+    const bool modified = app->SceneModified() != 0;
+
+    // Manual save / load detection: SaveSceneFile and LoadSceneFile
+    // clear SceneModified(), so a dirty->clean transition (or a new
+    // clean project path) observed on this 30 s tick resets both the
+    // interval timer and the baseline. Edits made and saved again
+    // between ticks are not observed; the fingerprint check below
+    // still backs up then, just possibly earlier than one interval
+    // after that save.
+    if (!project.empty() && !modified &&
+        (!g_lastSeenValid || g_lastSeenModified || g_lastSeenProject != project)) {
+        g_lastBackupTick = now;
+        g_backupBaselineValid = false;
+        g_backupBaselineClean = true;
+        g_backupBaselineProject = project;
+    }
+    g_lastSeenValid = true;
+    g_lastSeenModified = modified;
+    g_lastSeenProject = project;
+
+    if (project.empty()) {
+        g_backupBaselineValid = false;
+        g_backupBaselineClean = false;
+        g_backupBaselineProject.clear();
+        return;
+    }
     if (g_lastBackupTick == 0) {
         g_lastBackupTick = now;
         return;
     }
     if (now - g_lastBackupTick < static_cast<ULONGLONG>(minutes) * 60000ull)
         return;
-    // Only with a saved project path, and never while playing/recording:
-    // retry on the next timer tick instead.
-    const wchar_t* project = app->EnvFileName();
-    if (!project || !*project || app->PlaybackActive() || app->RecordingWindow())
+    // Never while playing/recording: retry on the next timer tick.
+    if (app->PlaybackActive() || app->RecordingWindow())
         return;
+    if (!modified) {
+        // No flagged change since the manual save / load: skip, and
+        // re-check after another interval instead of every tick.
+        g_lastBackupTick = now;
+        g_backupBaselineValid = false;
+        g_backupBaselineClean = true;
+        g_backupBaselineProject = project;
+        return;
+    }
+    const std::uint64_t fingerprint = DocumentFingerprint(*app);
+    if (g_backupBaselineValid && g_backupBaselineProject == project &&
+        fingerprint == g_backupBaselineHash) {
+        // Unchanged since the last backup (SceneModified() stays set
+        // after a backup, so this is the common idle case): skip.
+        g_lastBackupTick = now;
+        return;
+    }
     g_lastBackupTick = now;
-    std::wstring path(project);
-    const std::size_t slash = path.find_last_of(L"\\/");
+    const std::size_t slash = project.find_last_of(L"\\/");
     if (slash == std::wstring::npos)
         return;
-    const std::wstring dir = path.substr(0, slash);
-    std::wstring stem = path.substr(slash + 1);
+    const std::wstring dir = project.substr(0, slash);
+    std::wstring stem = project.substr(slash + 1);
     const std::size_t dot = stem.find_last_of(L'.');
     if (dot != std::wstring::npos)
         stem = stem.substr(0, dot);
@@ -531,8 +811,18 @@ void TickAutoBackup(MMDApp* app) {
     swprintf_s(stamp, L"_%04d%02d%02d_%02d%02d%02d", time.wYear, time.wMonth, time.wDay,
                time.wHour, time.wMinute, time.wSecond);
     const std::wstring backup = backupDir + L"\\" + stem + stamp + L".pmm";
-    if (SaveSceneBackup(*app, backup.c_str()))
+    if (SaveSceneBackup(*app, backup.c_str())) {
         PruneBackups(backupDir, stem);
+        g_backupBaselineValid = true;
+        g_backupBaselineClean = false;
+        g_backupBaselineProject = project;
+        g_backupBaselineHash = fingerprint;
+    } else {
+        // No backup was written, so do not let the next due check
+        // skip as "unchanged"; retry after another interval.
+        g_backupBaselineValid = false;
+        g_backupBaselineClean = false;
+    }
 }
 
 namespace {
@@ -1117,8 +1407,17 @@ bool HandleCustomMenuCommand(MMDApp* app, int id) {
             ThinDialogState state;
             if (!ShowThinDialog(*app, state))
                 return true;
+            // Selected keys only; -1 = nothing eligible is selected.
             marked = mdl::MarkThinnedModelKeys(*model, state.interval, state.bones,
                                                state.morphs);
+            if (marked < 0) {
+                MessageBoxW(app->MainWindow(),
+                            app->EnglishUI()
+                                ? L"No keys are selected. Select the keys to thin first."
+                                : L"キーが選択されていません。間引きたいキーを先に選択してください。",
+                            title, MB_OK | MB_TOPMOST);
+                return true;
+            }
         }
         if (marked > 0) {
             DeleteMarkedKeyframes(app);
