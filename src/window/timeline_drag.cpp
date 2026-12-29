@@ -95,7 +95,7 @@ CellRange SelectionBounds(int lo, int hi, int origin, int pitch) {
 void MarkGlobalRows(MMDApp& app, CellRange columns, int top, int bottom, CellRange accessories,
                     std::uint8_t mark) {
     for (int row = 0; row < kTimelineFixedTracks; ++row) {
-        const int y = kTimelineFirstTrackY + row * kTimelineTrackRowHeight;
+        const int y = TimelineFirstTrackY() + row * kTimelineTrackRowHeight;
         if (bottom < y || top > y + kTimelineTrackRowHeight)
             continue;
         for (int column = columns.first; column < columns.last; ++column)
@@ -112,10 +112,10 @@ void MarkGlobalRows(MMDApp& app, CellRange columns, int top, int bottom, CellRan
 void SelectGlobalBox(MMDApp& app, CellRange columns, int top, int bottom) {
     if (!app.ShiftModifierActive()) {
         constexpr CellRange all{0, kTimelineHitGridStride};
-        MarkGlobalRows(app, all, kTimelineFirstTrackY, kTimelineFirstAccessoryY, all, 0);
+        MarkGlobalRows(app, all, TimelineFirstTrackY(), TimelineFirstAccessoryY(), all, 0);
     }
     const auto rows =
-        SelectionBounds(top, bottom, kTimelineFirstAccessoryY, kTimelineTrackRowHeight);
+        SelectionBounds(top, bottom, TimelineFirstAccessoryY(), kTimelineTrackRowHeight);
     MarkGlobalRows(app, columns, top, bottom, rows, !app.CtrlModifierActive());
 }
 
@@ -154,7 +154,7 @@ void SelectModelBox(MMDApp& app, mdl::ModelRecord& model, CellRange columns, Cel
 
 void UpdateSelectionBox(MMDApp& app) {
     const int x = app.SelectionBoxAnchorX() + kTimelinePanelLeft;
-    const int y = app.SelectionBoxAnchorY() + kTimelinePanelTop;
+    const int y = app.SelectionBoxAnchorY() + TimelinePanelTop();
     const int top = std::min(y, app.MouseY());
     const int bottom = std::max(y, app.MouseY());
     auto columns = SelectionBounds(std::min(x, app.MouseX()), std::max(x, app.MouseX()),
@@ -165,7 +165,7 @@ void UpdateSelectionBox(MMDApp& app) {
         SelectGlobalBox(app, columns, top, bottom);
     else if (auto* model = app.SelectedModel())
         SelectModelBox(app, *model, columns,
-                       SelectionBounds(top, bottom, kTimelineFirstTrackY, kTimelineTrackRowHeight));
+                       SelectionBounds(top, bottom, TimelineFirstTrackY(), kTimelineTrackRowHeight));
     else
         return;
     PanelPaint(&app);
@@ -271,7 +271,7 @@ void BeginTimelineDrag(MMDApp& app) {
 
     app.TimelineDragActive() = 1;
     app.SelectionBoxAnchorX() = app.MouseX() - kTimelinePanelLeft;
-    app.SelectionBoxAnchorY() = app.MouseY() - kTimelinePanelTop;
+    app.SelectionBoxAnchorY() = app.MouseY() - TimelinePanelTop();
     if (app.DraggingTimelineKeys())
         CaptureDragSelection(app);
     PanelPaint(&app);

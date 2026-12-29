@@ -82,7 +82,7 @@ void CenterTimeline(MMDApp* app) {
     PanelPaint(app);
     if (app->WaveEnabled()) {
         TimelineDrawTicks(app->state.timelineStartFrame, app->SidebarWidth());
-        RECT area{kTimelinePanelLeft, 95, app->SidebarWidth() - 3, kTimelinePanelTop + 1};
+        RECT area{kTimelinePanelLeft, 95 + TimelineOriginY(), app->SidebarWidth() - 3, TimelinePanelTop() + 1};
         InvalidateRect(app->MainWindow(), &area, FALSE);
     }
 }

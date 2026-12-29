@@ -77,7 +77,7 @@ bool StartImageCapture(MMDApp& app, const wchar_t* path) {
     const DWORD style = WS_POPUP | WS_CAPTION;
     AdjustWindowRect(&bounds, style, FALSE);
     const auto window = CreateWindowExA(0, "RecWindow", kWindowTitle, style | WS_SYSMENU,
-                                        app.SidebarWidth() + 50, 100, bounds.right - bounds.left,
+                                        50, 100, bounds.right - bounds.left,
                                         bounds.bottom - bounds.top, app.MainWindow(), nullptr,
                                         static_cast<HINSTANCE>(app.HInstance()), nullptr);
     if (!window) {

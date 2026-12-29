@@ -28,6 +28,7 @@
 #include "frame_clipboard.hpp"
 #include "interpolation_panel.hpp"
 #include "../model/selected_keys.hpp"
+#include "mikudancestudio/timeline_selection_grid.hpp"
 
 namespace mikudancestudio {
 
@@ -604,9 +605,9 @@ bool HandleFrameEditControl(MMDApp* app, HWND hwnd, std::uint16_t id) {
             TimelineDrawTicks(app->state.timelineStartFrame, sidebar);
             RECT rc;
             rc.left = 6;
-            rc.top = 0x5F;
+            rc.top = 0x5F + TimelineOriginY();
             rc.right = sidebar - 3;
-            rc.bottom = 0x92;
+            rc.bottom = 0x92 + TimelineOriginY();
             InvalidateRect(hwnd, &rc, FALSE);
         }
         break;

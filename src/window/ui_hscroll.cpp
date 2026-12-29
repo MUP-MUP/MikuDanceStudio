@@ -11,6 +11,7 @@
 #include "mikudancestudio/ported_funcs.hpp"
 #include "panel_input.hpp"
 #include "panel_number.hpp"
+#include "mikudancestudio/timeline_selection_grid.hpp"
 
 namespace mikudancestudio {
 namespace {
@@ -110,9 +111,9 @@ void HandleHScroll(HWND ctrl, WPARAM wParam) {
             TimelineDrawTicks(app->state.timelineStartFrame, app->SidebarWidth());
             RECT rc;
             rc.left = 6;
-            rc.top = 95;
+            rc.top = 95 + TimelineOriginY();
             rc.right = app->SidebarWidth() - 3;
-            rc.bottom = 146;
+            rc.bottom = 146 + TimelineOriginY();
             InvalidateRect(hwnd, &rc, FALSE);
         }
         return;

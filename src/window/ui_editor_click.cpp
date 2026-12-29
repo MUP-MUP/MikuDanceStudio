@@ -158,7 +158,7 @@ void HandleLButtonDown(MMDApp* app) {
         app->WindowLayoutReady() = 0;
         return;
     }
-    if (y > kTimelineFirstTrackY && y < rc.bottom - kTimelineTrackBottomInset) {
+    if (y > TimelineFirstTrackY() && y < rc.bottom - kTimelineTrackBottomInset) {
         const int row = TimelineRowAt(y);
         if (x > 4 && x < 20) {
             ToggleTimelineGroup(*app, row);

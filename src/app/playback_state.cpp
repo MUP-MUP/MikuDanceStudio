@@ -22,6 +22,7 @@
 #include "../window/editor_state.hpp"
 #include "keyframe_time.hpp"
 #include "playback_state.hpp"
+#include "mikudancestudio/timeline_selection_grid.hpp"
 
 namespace mikudancestudio {
 
@@ -294,7 +295,7 @@ void StopPlayback(MMDApp* app) {
         PanelPaint(app);
         if (app->state.waveEnabled != 0) {
             TimelineDrawTicks(app->state.timelineStartFrame, app->SidebarWidth());
-            RECT rect{6, 95, app->SidebarWidth() - 3, 146};
+            RECT rect{6, 95 + TimelineOriginY(), app->SidebarWidth() - 3, 146 + TimelineOriginY()};
             InvalidateRect(hwnd, &rect, FALSE);
         }
     }

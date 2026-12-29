@@ -10,6 +10,7 @@
 #include "mikudancestudio/ported_funcs.hpp"
 #include "mikudancestudio/panel_controls.hpp"
 #include "../app/pump_input.hpp"
+#include "mikudancestudio/timeline_selection_grid.hpp"
 
 namespace mikudancestudio {
 
@@ -59,7 +60,9 @@ void HandleVScroll(HWND control, WPARAM scroll) {
 
 void HandleMouseWheel(short wheel) {
     auto* app = g_Block;
-    if (app->MouseX() <= app->SidebarWidth()) {
+    RECT client{};
+    GetClientRect(app->MainWindow(), &client);
+    if (app->MouseY() >= TimelineOriginY() && app->MouseY() < client.bottom - 160) {
         const auto bar = GetDlgItem(app->MainWindow(), panel::kTimelineVScroll);
         for (int line = 0; line < 3; ++line)
             HandleVScroll(bar, wheel > 0 ? SB_LINEUP : SB_LINEDOWN);

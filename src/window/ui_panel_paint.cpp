@@ -241,9 +241,9 @@ void DrawSelectionBox(MMDApp* app, HDC panel, int height) {
     HPEN box = CreatePen(PS_SOLID, 1, 0x969696);
     const auto oldPen = SelectObject(panel, box);
     const int x = std::max(kListLeft, app->MouseX() - kTimelinePanelLeft);
-    const int y = std::max(kGridTopY + 1, app->MouseY() - kTimelinePanelTop);
+    const int y = std::max(kGridTopY + 1, app->MouseY() - TimelinePanelTop());
     const int x2 = std::min(x, app->SidebarWidth() - kTimelineBoxRightInset - kTimelinePanelLeft);
-    const int y2 = std::min(y, height - kTimelineTrackBottomInset - kTimelinePanelTop - 3);
+    const int y2 = std::min(y, height - kTimelineTrackBottomInset - TimelinePanelTop() - 3);
     const int ax = app->SelectionBoxAnchorX();
     const int ay = app->SelectionBoxAnchorY();
     MoveToEx(panel, ax, ay, nullptr);
@@ -289,7 +289,7 @@ void PanelPaint(MMDApp* app) {
     PostViewRefresh(app);
     rc.bottom -= kTimelineTrackBottomInset;
     rc.left = kTimelinePanelLeft;
-    rc.top = kTimelinePanelTop;
+    rc.top = TimelinePanelTop();
     rc.right = sidebar - kTimelineRightInset - 1;
     InvalidateRect(static_cast<HWND>(app->Hwnd()), &rc, FALSE);
 }
