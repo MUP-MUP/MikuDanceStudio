@@ -64,22 +64,22 @@ bool IsControlActive(MMDApp& app, UINT_PTR id) {
 
 COLORREF ControlTextColor(MMDApp& app, UINT_PTR id) {
     if (IsControlActive(app, id))
-        return RGB(0, 100, 200);
+        return RGB(0x2D, 0xD4, 0xBF);
     if (id == panel::kCameraDistanceButton)
-        return RGB(0, 0, 0);
+        return RGB(0xE8, 0xE8, 0xEA);
     if (app.PlaybackActive())
         return CLR_INVALID;
 
     switch (id) {
     case panel::kResetPositionXButton:
     case panel::kResetRotationXButton:
-        return RGB(150, 0, 0);
+        return RGB(0xF0, 0x71, 0x71);
     case panel::kResetPositionYButton:
     case panel::kResetRotationYButton:
-        return RGB(0, 100, 0);
+        return RGB(0x4A, 0xDE, 0x80);
     case panel::kResetPositionZButton:
     case panel::kResetRotationZButton:
-        return RGB(0, 0, 150);
+        return RGB(0x60, 0xA5, 0xFA);
     default:
         return CLR_INVALID;
     }

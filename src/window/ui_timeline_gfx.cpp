@@ -15,9 +15,13 @@ void TimelineDrawTicks(int frameOffset, int width) {
     const int right = width - 10;
     const auto oldPen = SelectObject(strip, GetStockObject(WHITE_PEN));
     const auto oldBrush = SelectObject(strip, GetStockObject(WHITE_BRUSH));
+    const auto background = CreateSolidBrush(RGB(0x23, 0x23, 0x26));
+    SelectObject(strip, background);
     Rectangle(strip, 0, 0, right, 50);
+    SelectObject(strip, oldBrush);
+    DeleteObject(background);
 
-    const auto bars = CreatePen(PS_SOLID, 1, RGB(0, 0, 255));
+    const auto bars = CreatePen(PS_SOLID, 1, RGB(0x2D, 0xD4, 0xBF));
     SelectObject(strip, bars);
     int column = 13 * frameOffset - 101;
     for (int x = 0; x < right; ++x, ++column) {
@@ -26,11 +30,13 @@ void TimelineDrawTicks(int frameOffset, int width) {
         MoveToEx(strip, x, static_cast<signed char>(audio->waveformMax[column]), nullptr);
         LineTo(strip, x, static_cast<signed char>(audio->waveformMin[column]));
     }
-    SelectObject(strip, GetStockObject(BLACK_PEN));
+    const auto center = CreatePen(PS_SOLID, 1, RGB(0x55, 0x55, 0x5E));
+    SelectObject(strip, center);
     DeleteObject(bars);
     MoveToEx(strip, 0, 25, nullptr);
     LineTo(strip, right, 25);
     SelectObject(strip, oldPen);
+    DeleteObject(center);
     SelectObject(strip, oldBrush);
 }
 

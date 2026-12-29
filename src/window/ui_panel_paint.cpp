@@ -238,7 +238,7 @@ void UpdateTimelineScroll(MMDApp* app, int scroll, int columns, std::uint32_t la
 }
 
 void DrawSelectionBox(MMDApp* app, HDC panel, int height) {
-    HPEN box = CreatePen(PS_SOLID, 1, 0x969696);
+    HPEN box = CreatePen(PS_SOLID, 1, 0xBFD42D);
     const auto oldPen = SelectObject(panel, box);
     const int x = std::max(kListLeft, app->MouseX() - kTimelinePanelLeft);
     const int y = std::max(kGridTopY + 1, app->MouseY() - TimelinePanelTop());

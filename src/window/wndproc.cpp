@@ -111,7 +111,19 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         PaintViewportStatus(reinterpret_cast<HDC>(wParam));
         return 0;
     case WM_CTLCOLORSTATIC:
-        return reinterpret_cast<LRESULT>(ControlBackgroundBrush(reinterpret_cast<HWND>(lParam)));
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+        // Dark theme for standard controls: light text on charcoal.
+        // Slider statics keep their gradient brush.
+        if (HBRUSH slider = ControlBackgroundBrush(reinterpret_cast<HWND>(lParam)))
+            return reinterpret_cast<LRESULT>(slider);
+        const HDC dc = reinterpret_cast<HDC>(wParam);
+        SetTextColor(dc, RGB(0xE8, 0xE8, 0xEA));
+        SetBkColor(dc, RGB(0x2B, 0x2B, 0x2E));
+        static HBRUSH background = CreateSolidBrush(RGB(0x2B, 0x2B, 0x2E));
+        return reinterpret_cast<LRESULT>(background);
+    }
     case WM_COMMAND:
         CommandDispatch(reinterpret_cast<HWND>(lParam), wParam);
         return 0;

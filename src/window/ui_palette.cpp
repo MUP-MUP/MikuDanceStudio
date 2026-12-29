@@ -261,9 +261,9 @@ void PaintViewportStatus(HDC hdc) {
     const std::int32_t hideTop = app->state.hideTop;       // 0xA0D44
     const std::int32_t hideBottom = app->state.hideBottom; // 0xA0D4C
 
-    FillPanelBottom(hdc, xBase, hideTop - 25, right, hideTop - 1, 0x969696u, 0x646464u,
+    FillPanelBottom(hdc, xBase, hideTop - 25, right, hideTop - 1, 0x36363Cu, 0x2B2B2Eu,
                     1); // 0x42C1C7
-    FillPanelBottom(hdc, xBase, hideBottom, right, hideBottom + 32, 0x787878u, 0xC8C8C8u,
+    FillPanelBottom(hdc, xBase, hideBottom, right, hideBottom + 32, 0x2B2B2Eu, 0x36363Cu,
                     1); // 0x42C1E8
 
     // 49x24 playing-icon blit from the offscreen DC handle at this+0x2F4.
@@ -299,8 +299,8 @@ void PaintViewportStatus(HDC hdc) {
                               1); // 0x42C2EB
                 }
             }
-            DrawGlyph(app, "camera", hdc, 14, xBase + 90, hideBottom + 10, 0, 0, 0, 1); // 0x42C33B
-            DrawGlyph(app, "angle", hdc, 14, xBase + 365, hideBottom + 10, 0, 0, 0, 1); // 0x42C361
+            DrawGlyph(app, "camera", hdc, 14, xBase + 90, hideBottom + 10, 0xE8, 0xE8, 0xEA, 1); // 0x42C33B
+            DrawGlyph(app, "angle", hdc, 14, xBase + 365, hideBottom + 10, 0xE8, 0xE8, 0xEA, 1); // 0x42C361
             return;
         }
         if (playing) {
@@ -317,7 +317,7 @@ void PaintViewportStatus(HDC hdc) {
                           1); // 0x42C3FE
             }
         }
-        DrawGlyph(app, kJpCameraCenter, hdc, 14, xBase + 72, hideBottom + 11, 0, 0, 0,
+        DrawGlyph(app, kJpCameraCenter, hdc, 14, xBase + 72, hideBottom + 11, 0xE8, 0xE8, 0xEA,
                   1); // 0x42C44C
     } else {          // bone mode
         if (app->EnglishUI() != 0) {
@@ -358,9 +358,9 @@ void PaintViewportStatus(HDC hdc) {
                     }
                 }
             }
-            DrawGlyph(app, "bone place", hdc, 14, xBase + 66, hideBottom + 10, 0, 0, 0,
+            DrawGlyph(app, "bone place", hdc, 14, xBase + 66, hideBottom + 10, 0xE8, 0xE8, 0xEA,
                       1);                                                               // 0x42C60C
-            DrawGlyph(app, "angle", hdc, 14, xBase + 365, hideBottom + 10, 0, 0, 0, 1); // 0x42C361
+            DrawGlyph(app, "angle", hdc, 14, xBase + 365, hideBottom + 10, 0xE8, 0xE8, 0xEA, 1); // 0x42C361
             return;
         }
         if (playing) {
@@ -396,12 +396,12 @@ void PaintViewportStatus(HDC hdc) {
                 }
             }
         }
-        DrawGlyph(app, kJpBonePosition, hdc, 14, xBase + 68, hideBottom + 11, 0, 0, 0,
+        DrawGlyph(app, kJpBonePosition, hdc, 14, xBase + 68, hideBottom + 11, 0xE8, 0xE8, 0xEA,
                   1); // 0x42C7BD
     }
 
     // Shared tail of the JP paths: "angle" at xBase+0x171 (369).
-    DrawGlyph(app, kJpAngle, hdc, 14, xBase + 369, hideBottom + 11, 0, 0, 0, 1); // 0x42C7E3
+    DrawGlyph(app, kJpAngle, hdc, 14, xBase + 369, hideBottom + 11, 0xE8, 0xE8, 0xEA, 1); // 0x42C7E3
 }
 
 } // namespace mikudancestudio

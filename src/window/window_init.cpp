@@ -40,6 +40,8 @@
 namespace mikudancestudio {
 namespace {
 
+// Dark theme palette (charcoal panels, teal accent); Data\color.txt can
+// still override every entry.
 // color.txt order after the leading text RGB row. The file groups colors by
 // UI section, so it is deliberately not the same as their storage order.
 const int kThemeFileOrder[] = {
@@ -48,10 +50,12 @@ const int kThemeFileOrder[] = {
 };
 
 const COLORREF kDefaultThemeColors[] = {
-    8421504,  0x545454, 0x464646, 1315860, 3289700,  1315880, 0x464646, 1315860, 3289700,
-    1315880,  6566450,  1971220,  3302450, 1318420,  3302500, 1321000,  6566450, 2626580,
-    0x464646, 1315860,  0x464646, 1315860, 1250067,  3946295, 868768,   1250132, 3946345,
-    5401478,  4418967,  100,      9895830, 16750230, 4934475, 0,        6579455,
+    0x2E2B2B, 0x4C4545, 0x3C3636, 0x272323, 0x383333, 0x2A2626,
+    0x363030, 0x282424, 0x383333, 0x2A2626, 0x3C3A2E, 0x2A2822,
+    0x3B3D2F, 0x262821, 0x3E3838, 0x2D2828, 0x363030, 0x282424,
+    0x3C3636, 0x2A2626, 0x3C3636, 0x2A2626, 0x262323, 0x332E2E,
+    0x423D3D, 0x383333, 0x2E2A2A, 0x3C3636, 0x342F2F, 0x423D3D,
+    0xBFD42D, 0x5E5555, 0x403A3A, 0xB0A8A8, 0xA6B814,
 };
 
 void ReadConfigPath(FILE* stream, wchar_t* path) {
@@ -107,9 +111,9 @@ WindowStartup InitMainWindowAndD3D(MMDApp* app, HINSTANCE hInstance, int nShowCm
     files::InitializeFolders(*app);
 
     // ---- phase 3: UI colour defaults, then Data\color.txt override ------
-    s.UiTextRed() = 0xFF;
-    s.UiTextGreen() = 0xFF;
-    s.UiTextBlue() = 0xFF;
+    s.UiTextRed() = 0xE8;
+    s.UiTextGreen() = 0xE8;
+    s.UiTextBlue() = 0xEA;
     for (int i = 0; i < static_cast<int>(_countof(kDefaultThemeColors)); ++i)
         s.ThemeColorAt(i) = kDefaultThemeColors[i];
 

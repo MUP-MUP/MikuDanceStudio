@@ -110,7 +110,7 @@ void HandleWindowPaint(MMDApp* app) {
     DeleteObject(pen);
     PaintTimelinePanelBackground(hdc); // 0x42CEB0
 
-    HPEN black = CreatePen(0, 1, 0);
+    HPEN black = CreatePen(0, 1, 0x1C1C1F);
     SelectObject(hdc, black);
     MoveToEx(hdc, 3, top + 50, nullptr);
     LineTo(hdc, side - 3, top + 50);
@@ -130,7 +130,7 @@ void HandleWindowPaint(MMDApp* app) {
     }
 
     if (app->FloatingWindow() == nullptr) {
-        HBRUSH blk = CreateSolidBrush(0);
+        HBRUSH blk = CreateSolidBrush(0x232326);
         SelectObject(hdc, blk);
         const int viewTop = app->state.hideTop;
         Rectangle(hdc, 0, 0, app->state.hideLeft, top);
@@ -151,7 +151,7 @@ void HandleWindowPaint(MMDApp* app) {
         Lbl(app, kJpLblAutoSet, hdc, 12, 160, rc.bottom - 104);
     }
 
-    HBRUSH gray = CreateSolidBrush(0x00DCDCDC);
+    HBRUSH gray = CreateSolidBrush(0x3A3A40);
     SelectObject(hdc, gray);
     Rectangle(hdc, side, top, side + 6, rc.bottom - 159);
     SelectObject(hdc, oldPen);
