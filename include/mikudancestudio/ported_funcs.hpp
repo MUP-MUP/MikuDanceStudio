@@ -309,6 +309,8 @@ bool CheckDirectSound(MMDApp& app);
 void LoadWaveFile(MMDApp* app);
 void LoadSceneFile(MMDApp& app);
 void SaveSceneFile(MMDApp& app);
+bool SaveSceneBackup(MMDApp& app, const wchar_t* path);
+void TickAutoBackup(MMDApp* app);
 void PanelPaint(MMDApp* app);                            // VA 0x00414610 (ui_panel_paint.cpp)
 int MarkKeyTrackRangeByName(mdl::ModelRecord* model, std::uint32_t from, std::uint32_t to,
                             const char* name);    // VA 0x004A27F0

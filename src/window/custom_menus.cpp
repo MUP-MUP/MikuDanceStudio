@@ -46,7 +46,7 @@ std::wstring DataPath(MMDApp& app, const wchar_t* name) {
 int LoadBgMode(MMDApp& app) {
     if (g_bgMode >= 0)
         return g_bgMode;
-    g_bgMode = kBgWhite;
+    g_bgMode = kBgDarkGray; // default when no saved setting
     FILE* stream = nullptr;
     if (_wfopen_s(&stream, DataPath(app, L"viewport_bg.txt").c_str(), L"rt") == 0 && stream) {
         int value = 0;
@@ -305,6 +305,101 @@ bool IsDynamicRecentSubmenu(HMENU submenu, const wchar_t* label) {
     return false;
 }
 
+
+// ---- auto-backup (Data\autosave.txt: interval minutes, 0 = off) ----
+int g_autosaveMinutes = -1; // loaded lazily; default 5
+ULONGLONG g_lastBackupTick = 0;
+constexpr UINT_PTR kAutosaveTimerId = 0xAB01;
+
+int LoadAutosaveMinutes(MMDApp& app) {
+    if (g_autosaveMinutes >= 0)
+        return g_autosaveMinutes;
+    g_autosaveMinutes = 5;
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"autosave.txt").c_str(), L"rt") == 0 && stream) {
+        int value = -1;
+        if (fscanf_s(stream, "%d", &value) == 1 &&
+            (value == 0 || value == 1 || value == 5 || value == 10 || value == 30))
+            g_autosaveMinutes = value;
+        fclose(stream);
+    }
+    return g_autosaveMinutes;
+}
+
+void SetAutosaveMinutes(MMDApp& app, int minutes) {
+    g_autosaveMinutes = minutes;
+    g_lastBackupTick = GetTickCount64();
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"autosave.txt").c_str(), L"wt") == 0 && stream) {
+        fprintf(stream, "%d\n", minutes);
+        fclose(stream);
+    }
+    SyncCustomMenuChecks(&app);
+}
+
+void PruneBackups(const std::wstring& dir, const std::wstring& prefix) {
+    // Keep at most 50 backups for this project (oldest deleted first;
+    // timestamped names sort chronologically).
+    std::vector<std::wstring> names;
+    WIN32_FIND_DATAW data{};
+    HANDLE find = FindFirstFileW((dir + L"\\" + prefix + L"_*.pmm").c_str(), &data);
+    if (find == INVALID_HANDLE_VALUE)
+        return;
+    do {
+        if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+            names.emplace_back(data.cFileName);
+    } while (FindNextFileW(find, &data));
+    FindClose(find);
+    if (names.size() <= 50)
+        return;
+    std::sort(names.begin(), names.end());
+    for (std::size_t i = 0; i + 50 < names.size(); ++i)
+        DeleteFileW((dir + L"\\" + names[i]).c_str());
+}
+
+} // namespace
+
+void TickAutoBackup(MMDApp* app) {
+    if (!app)
+        return;
+    const int minutes = LoadAutosaveMinutes(*app);
+    if (minutes <= 0)
+        return;
+    const ULONGLONG now = GetTickCount64();
+    if (g_lastBackupTick == 0) {
+        g_lastBackupTick = now;
+        return;
+    }
+    if (now - g_lastBackupTick < static_cast<ULONGLONG>(minutes) * 60000ull)
+        return;
+    // Only with a saved project path, and never while playing/recording:
+    // retry on the next timer tick instead.
+    const wchar_t* project = app->EnvFileName();
+    if (!project || !*project || app->PlaybackActive() || app->RecordingWindow())
+        return;
+    g_lastBackupTick = now;
+    std::wstring path(project);
+    const std::size_t slash = path.find_last_of(L"\\/");
+    if (slash == std::wstring::npos)
+        return;
+    const std::wstring dir = path.substr(0, slash);
+    std::wstring stem = path.substr(slash + 1);
+    const std::size_t dot = stem.find_last_of(L'.');
+    if (dot != std::wstring::npos)
+        stem = stem.substr(0, dot);
+    const std::wstring backupDir = dir + L"\\backup";
+    CreateDirectoryW(backupDir.c_str(), nullptr);
+    SYSTEMTIME time{};
+    GetLocalTime(&time);
+    wchar_t stamp[32] = {};
+    swprintf_s(stamp, L"_%04d%02d%02d_%02d%02d%02d", time.wYear, time.wMonth, time.wDay,
+               time.wHour, time.wMinute, time.wSecond);
+    const std::wstring backup = backupDir + L"\\" + stem + stamp + L".pmm";
+    if (SaveSceneBackup(*app, backup.c_str()))
+        PruneBackups(backupDir, stem);
+}
+
+namespace {
 // ---- dark buttons (subclass painter; styles/behaviour unchanged) ----
 LRESULT CALLBACK DarkButtonProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
                                 UINT_PTR, DWORD_PTR) {
@@ -448,6 +543,14 @@ void SyncCustomMenuChecks(MMDApp* app) {
         const int mode = LoadBgMode(*app);
         CheckMenuRadioItem(g_optionsMenu, MDS_CMD_BG_WHITE, MDS_CMD_BG_BLACK,
                            MDS_CMD_BG_WHITE + static_cast<UINT>(mode), MF_BYCOMMAND);
+        const int minutes = LoadAutosaveMinutes(*app);
+        const UINT autosaveId = minutes == 0    ? MDS_CMD_AUTOSAVE_OFF
+                                : minutes == 1  ? MDS_CMD_AUTOSAVE_1MIN
+                                : minutes == 10 ? MDS_CMD_AUTOSAVE_10MIN
+                                : minutes == 30 ? MDS_CMD_AUTOSAVE_30MIN
+                                                : MDS_CMD_AUTOSAVE_5MIN;
+        CheckMenuRadioItem(g_optionsMenu, MDS_CMD_AUTOSAVE_OFF, MDS_CMD_AUTOSAVE_30MIN,
+                           autosaveId, MF_BYCOMMAND);
     }
 }
 
@@ -558,6 +661,14 @@ void SetupCustomMenus(MMDApp* app) {
     AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_BLACK, english ? L"Black" : L"黒");
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(bgMenu),
                 english ? L"Viewport background" : L"ビュー背景色");
+    HMENU autosaveMenu = CreatePopupMenu();
+    AppendMenuW(autosaveMenu, MF_STRING, MDS_CMD_AUTOSAVE_OFF, english ? L"Off" : L"オフ");
+    AppendMenuW(autosaveMenu, MF_STRING, MDS_CMD_AUTOSAVE_1MIN, english ? L"1 min" : L"1分");
+    AppendMenuW(autosaveMenu, MF_STRING, MDS_CMD_AUTOSAVE_5MIN, english ? L"5 min" : L"5分");
+    AppendMenuW(autosaveMenu, MF_STRING, MDS_CMD_AUTOSAVE_10MIN, english ? L"10 min" : L"10分");
+    AppendMenuW(autosaveMenu, MF_STRING, MDS_CMD_AUTOSAVE_30MIN, english ? L"30 min" : L"30分");
+    AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(autosaveMenu),
+                english ? L"Auto-backup interval" : L"自動バックアップ間隔");
     AppendMenuW(g_optionsMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_oldMenuCopy),
                 english ? L"Legacy menu" : L"旧メニュー");
@@ -580,6 +691,7 @@ void SetupCustomMenus(MMDApp* app) {
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_optionsMenu),
                 english ? L"Options" : L"オプション");
 
+    SetTimer(window, kAutosaveTimerId, 30000, nullptr);
     RefreshScriptMenu(*app);
     files::RefreshRecentMenu(*app);
     files::RefreshRecentModelsMenu(*app);
@@ -593,6 +705,11 @@ void SetupCustomMenus(MMDApp* app) {
 bool HandleCustomMenuCommand(MMDApp* app, int id) {
     if (id >= MDS_CMD_BG_WHITE && id <= MDS_CMD_BG_BLACK) {
         SetBgMode(*app, id - MDS_CMD_BG_WHITE);
+        return true;
+    }
+    if (id >= MDS_CMD_AUTOSAVE_OFF && id <= MDS_CMD_AUTOSAVE_30MIN) {
+        static constexpr int kMinutes[] = {0, 1, 5, 10, 30};
+        SetAutosaveMinutes(*app, kMinutes[id - MDS_CMD_AUTOSAVE_OFF]);
         return true;
     }
     if (id == MDS_CMD_SCRIPT_LOAD) {
