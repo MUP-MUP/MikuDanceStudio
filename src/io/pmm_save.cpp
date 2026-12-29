@@ -26,7 +26,7 @@ namespace mikudancestudio {
 namespace {
 
 void WriteBytes(int fd, const void* data, unsigned int size) {
-    _write(fd, data, size);
+    pmm_io::Wr(fd, data, size);
 }
 
 void WriteFlag(int fd, bool enabled) {

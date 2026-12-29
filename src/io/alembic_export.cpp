@@ -149,7 +149,11 @@ bool BuildModel(ExportModel& out, OObject parent, const TimeSamplingPtr& timeSam
             ExportPart part;
             part.color = color;
             const std::string partName = MaterialObjectName(*model, m);
-            part.mesh = OPolyMesh(xform, partName, timeSampling);
+            // Part object: an Xform named material_NN_<name> under the model
+            // null, holding the mesh of the same name, so Blender's object
+            // path reads /<model>/material_NN_<name>.
+            OXform partXform(xform, partName, timeSampling);
+            part.mesh = OPolyMesh(partXform, partName, timeSampling);
             auto schema = part.mesh.getSchema();
             part.uvs = OV2fGeomParam(schema, "uv", true, kFacevaryingScope, 1, timeSampling);
             part.normals = ON3fGeomParam(schema, "N", false, kVertexScope, 1, timeSampling);
@@ -213,7 +217,7 @@ bool WriteSample(MMDApp& app, ExportModel& entry, float scale) {
     for (std::uint32_t i = 0; i < count; ++i) {
         points[i] = {positions[i * 3] * scale, positions[i * 3 + 1] * scale,
                      -positions[i * 3 + 2] * scale};
-        Imath::V3f normal(normals[i * 3], normals[i * 3 + 1], -normals[i * 3 + 2]);
+        Imath::V3f normal(-normals[i * 3], -normals[i * 3 + 1], normals[i * 3 + 2]);
         const float length = normal.length();
         if (length > 1e-8f)
             normal /= length;

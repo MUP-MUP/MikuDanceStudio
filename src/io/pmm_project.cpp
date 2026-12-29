@@ -20,10 +20,14 @@ namespace pmm_io {
 
 ProjectFile::ProjectFile(const wchar_t* path, int flags)
     : error_(_wsopen_s(&fd_, path, flags | _O_BINARY, _SH_DENYNO, _S_IWRITE)) {
+    // Drop any stale buffered state if this descriptor number was reused.
+    if (fd_ != -1)
+        PmmBuffer() = PmmIoBuffer{};
 }
 
 void ProjectFile::Close() {
     if (fd_ != -1) {
+        FlushPmmBuffer(fd_);
         _close(fd_);
         fd_ = -1;
     }

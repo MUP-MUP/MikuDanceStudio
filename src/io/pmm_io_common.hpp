@@ -1,9 +1,12 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <io.h>
+#include <cstring>
 #include <iterator>
+#include <vector>
 #include <type_traits>
 
 #include "mikudancestudio/accessory_layout.hpp"
@@ -62,8 +65,99 @@ void RestoreEditorControls(MMDApp& app, const int* lastFrame);
 void RefreshLoadedScene(MMDApp& app, PmmStream version);
 void ResetFailedScene(MMDApp& app, SceneReadResult result);
 
+// Buffered project-file I/O. PMM records are read/written field by field
+// (a bone key is ~24 tiny calls), so unbuffered _read/_write dominates load
+// and save time on key-heavy projects. One project file is open at a time;
+// the buffer is keyed by descriptor and flushed/reset by ProjectFile::Close.
+// The byte stream is unchanged.
+struct PmmIoBuffer {
+    int fd = -1;
+    bool writing = false;
+    std::vector<char> data;
+    std::size_t pos = 0; // read cursor / write fill
+    std::size_t end = 0; // valid read bytes
+};
+
+inline PmmIoBuffer& PmmBuffer() {
+    static PmmIoBuffer buffer;
+    return buffer;
+}
+
+inline constexpr std::size_t kPmmBufferSize = 1u << 20; // 1 MiB
+
+inline void FlushPmmBuffer(int fd) {
+    PmmIoBuffer& buffer = PmmBuffer();
+    if (buffer.fd != fd)
+        return;
+    if (buffer.writing && buffer.pos > 0) {
+        std::size_t done = 0;
+        while (done < buffer.pos) {
+            const int written =
+                _write(fd, buffer.data.data() + done, static_cast<unsigned int>(buffer.pos - done));
+            if (written <= 0)
+                break;
+            done += static_cast<std::size_t>(written);
+        }
+    }
+    buffer = PmmIoBuffer{};
+}
+
 inline int Rd(int fd, void* buf, unsigned int count) {
-    return _read(fd, buf, count);
+    PmmIoBuffer& buffer = PmmBuffer();
+    if (buffer.fd != fd || buffer.writing) {
+        buffer = PmmIoBuffer{};
+        buffer.fd = fd;
+        buffer.data.resize(kPmmBufferSize);
+    }
+    char* out = static_cast<char*>(buf);
+    unsigned int done = 0;
+    while (done < count) {
+        if (buffer.pos >= buffer.end) {
+            const int got = _read(fd, buffer.data.data(), static_cast<unsigned int>(kPmmBufferSize));
+            if (got <= 0)
+                break;
+            buffer.pos = 0;
+            buffer.end = static_cast<std::size_t>(got);
+        }
+        const std::size_t take =
+            std::min<std::size_t>(buffer.end - buffer.pos, count - done);
+        std::memcpy(out + done, buffer.data.data() + buffer.pos, take);
+        buffer.pos += take;
+        done += static_cast<unsigned int>(take);
+    }
+    return static_cast<int>(done);
+}
+
+inline void Wr(int fd, const void* buf, unsigned int count) {
+    PmmIoBuffer& buffer = PmmBuffer();
+    if (buffer.fd != fd || !buffer.writing) {
+        buffer = PmmIoBuffer{};
+        buffer.fd = fd;
+        buffer.writing = true;
+        buffer.data.resize(kPmmBufferSize);
+    }
+    const char* in = static_cast<const char*>(buf);
+    unsigned int done = 0;
+    while (done < count) {
+        if (buffer.pos >= kPmmBufferSize) {
+            std::size_t flushed = 0;
+            while (flushed < buffer.pos) {
+                const int written = _write(fd, buffer.data.data() + flushed,
+                                           static_cast<unsigned int>(buffer.pos - flushed));
+                if (written <= 0)
+                    break;
+                flushed += static_cast<std::size_t>(written);
+            }
+            buffer.pos = 0;
+            if (flushed == 0)
+                break;
+        }
+        const std::size_t take =
+            std::min<std::size_t>(kPmmBufferSize - buffer.pos, count - done);
+        std::memcpy(buffer.data.data() + buffer.pos, in + done, take);
+        buffer.pos += take;
+        done += static_cast<unsigned int>(take);
+    }
 }
 
 // The saved index is a storage slot, independent of the frame number in the key.
