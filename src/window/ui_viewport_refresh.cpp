@@ -93,9 +93,9 @@ void RefreshMainWindowViewport(MMDApp* app) {
         return;
 
     // Stacked layout: viewport occupies the full-width area above the
-    // timeline, above the 32px readout bar (top status band removed).
+    // timeline (readout bar removed; its controls moved to the bottom area).
     const int originY = TimelineOriginY();
-    const int availableHeight = std::max(50, originY - 32);
+    const int availableHeight = std::max(50, originY);
     const int availableWidth = std::max(50, static_cast<int>(view.right) - 18);
     const int fittedWidth = availableHeight * renderWidth / renderHeight;
 

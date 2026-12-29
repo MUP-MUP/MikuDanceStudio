@@ -22,8 +22,8 @@ void CreateUiFont(MMDApp* app, HWND) {
     const bool english = app->EnglishUI() != 0;
     app->state.hFontUI =
         CreateFontA(english ? 13 : 12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, SHIFTJIS_CHARSET,
-                    OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, PROOF_QUALITY, FIXED_PITCH | FF_MODERN,
-                    english ? "Tahoma" : kMsPGothicSjis);
+                    OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, PROOF_QUALITY, VARIABLE_PITCH | FF_SWISS,
+                    english ? "Tahoma" : kUiFontName);
 }
 
 void ApplyUiFontToControl(MMDApp* app, HWND control, int id) {

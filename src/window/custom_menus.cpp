@@ -526,6 +526,10 @@ void SetupCustomMenus(MMDApp* app) {
     HMENU newFile = BuildMenuFromIds(items, kFileIds, _countof(kFileIds));
     HMENU newEdit = BuildMenuFromIds(items, kEditIds, _countof(kEditIds));
     HMENU newView = BuildMenuFromIds(items, kViewIds, _countof(kViewIds));
+    // 情報 button removed; its FPS toggle lives here as フレームレート表示.
+    ModifyMenuW(newView, MDS_CMD_TOGGLE_INFORMATION, MF_BYCOMMAND | MF_STRING,
+                MDS_CMD_TOGGLE_INFORMATION,
+                english ? L"Frame rate display" : L"フレームレート表示");
     HMENU newPhysics = BuildMenuFromIds(items, kPhysicsIds, _countof(kPhysicsIds));
 
     g_scriptMenu = CreatePopupMenu();

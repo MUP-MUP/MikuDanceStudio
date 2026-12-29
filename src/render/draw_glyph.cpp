@@ -19,7 +19,7 @@ int DrawGlyph(MMDApp* app, const char* text, HDC hdc, int size, int x, int y, un
         description.lfWeight = FW_NORMAL;
     else if (bold == 1)
         description.lfWeight = FW_BOLD;
-    strcpy_s(description.lfFaceName, app->EnglishUI() ? "Arial" : kMsPGothicSjis);
+    strcpy_s(description.lfFaceName, app->EnglishUI() ? "Arial" : kUiFontName);
 
     HFONT font = CreateFontIndirectA(&description);
     HGDIOBJ oldFont = SelectObject(hdc, font);

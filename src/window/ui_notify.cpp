@@ -95,7 +95,7 @@ void DrawControlText(MMDApp& app, const NMCUSTOMDRAW& draw, COLORREF color) {
     description.lfHeight = app.EnglishUI() ? 13 : 12;
     description.lfWeight = FW_BOLD;
     description.lfCharSet = SHIFTJIS_CHARSET;
-    strcpy_s(description.lfFaceName, app.EnglishUI() ? "Tahoma" : kMsPGothicSjis);
+    strcpy_s(description.lfFaceName, app.EnglishUI() ? "Tahoma" : kUiFontName);
     const HFONT font = CreateFontIndirectA(&description);
     const auto previous = SelectObject(draw.hdc, font);
     RECT bounds = draw.rc;

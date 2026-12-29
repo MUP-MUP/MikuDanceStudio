@@ -260,9 +260,14 @@ void PaintViewportStatus(HDC hdc) {
     const std::int32_t hideTop = app->state.hideTop;       // 0xA0D44
     const std::int32_t hideBottom = app->state.hideBottom; // 0xA0D4C
 
-    // Top status band removed; status text overlays the viewport.
-    FillPanelBottom(hdc, xBase, hideBottom, right, hideBottom + 32, 0x2B2B2Eu, 0x36363Cu,
-                    1); // 0x42C1E8
+    // Readout bar removed in the main window (controls moved to the
+    // bottom-left rows); the separate window keeps its readout row.
+    const bool floating = app->FloatingWindow() != nullptr;
+    if (floating)
+        FillPanelBottom(hdc, xBase, hideBottom, right, hideBottom + 32, 0x2B2B2Eu, 0x36363Cu, 1);
+    const int labelRow1Y = floating ? hideBottom + 10 : rc.bottom - 213;
+    const int labelRow2Y = floating ? hideBottom + 10 : rc.bottom - 185;
+    const int angleLabelX = floating ? xBase + 365 : xBase + 72;
 
     // 49x24 playing-icon blit from the offscreen DC handle at this+0x2F4.
     HDC compat = CreateCompatibleDC(nullptr); // 0x42C1EF
@@ -297,8 +302,8 @@ void PaintViewportStatus(HDC hdc) {
                               1); // 0x42C2EB
                 }
             }
-            DrawGlyph(app, "camera", hdc, 14, xBase + 90, hideBottom + 10, 0xE8, 0xE8, 0xEA, 1); // 0x42C33B
-            DrawGlyph(app, "angle", hdc, 14, xBase + 365, hideBottom + 10, 0xE8, 0xE8, 0xEA, 1); // 0x42C361
+            DrawGlyph(app, "camera", hdc, 14, xBase + 72, labelRow1Y, 0xE8, 0xE8, 0xEA, 1); // 0x42C33B
+            DrawGlyph(app, "angle", hdc, 14, angleLabelX, labelRow2Y, 0xE8, 0xE8, 0xEA, 1);
             return;
         }
         if (playing) {
@@ -315,7 +320,7 @@ void PaintViewportStatus(HDC hdc) {
                           1); // 0x42C3FE
             }
         }
-        DrawGlyph(app, kJpCameraCenter, hdc, 14, xBase + 72, hideBottom + 11, 0xE8, 0xE8, 0xEA,
+        DrawGlyph(app, kJpCameraCenter, hdc, 14, xBase + 72, labelRow1Y, 0xE8, 0xE8, 0xEA,
                   1); // 0x42C44C
     } else {          // bone mode
         if (app->EnglishUI() != 0) {
@@ -356,9 +361,9 @@ void PaintViewportStatus(HDC hdc) {
                     }
                 }
             }
-            DrawGlyph(app, "bone place", hdc, 14, xBase + 66, hideBottom + 10, 0xE8, 0xE8, 0xEA,
+            DrawGlyph(app, "bone place", hdc, 14, xBase + 66, labelRow1Y, 0xE8, 0xE8, 0xEA,
                       1);                                                               // 0x42C60C
-            DrawGlyph(app, "angle", hdc, 14, xBase + 365, hideBottom + 10, 0xE8, 0xE8, 0xEA, 1); // 0x42C361
+            DrawGlyph(app, "angle", hdc, 14, angleLabelX, labelRow2Y, 0xE8, 0xE8, 0xEA, 1);
             return;
         }
         if (playing) {
@@ -394,12 +399,12 @@ void PaintViewportStatus(HDC hdc) {
                 }
             }
         }
-        DrawGlyph(app, kJpBonePosition, hdc, 14, xBase + 68, hideBottom + 11, 0xE8, 0xE8, 0xEA,
+        DrawGlyph(app, kJpBonePosition, hdc, 14, xBase + 68, labelRow1Y, 0xE8, 0xE8, 0xEA,
                   1); // 0x42C7BD
     }
 
     // Shared tail of the JP paths: "angle" at xBase+0x171 (369).
-    DrawGlyph(app, kJpAngle, hdc, 14, xBase + 369, hideBottom + 11, 0xE8, 0xE8, 0xEA, 1); // 0x42C7E3
+    DrawGlyph(app, kJpAngle, hdc, 14, floating ? xBase + 369 : xBase + 72, labelRow2Y, 0xE8, 0xE8, 0xEA, 1); // 0x42C7E3
 }
 
 } // namespace mikudancestudio

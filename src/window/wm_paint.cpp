@@ -133,7 +133,7 @@ void HandleWindowPaint(MMDApp* app) {
         Rectangle(hdc, app->state.hideRight, 0, rc.right, top);
         if (viewTop > rc.top) {
             Rectangle(hdc, 0, 0, rc.right, viewTop);
-            Rectangle(hdc, 0, app->state.hideBottom + 32, rc.right, top);
+            Rectangle(hdc, 0, app->state.hideBottom, rc.right, top);
         }
         SelectObject(hdc, oldBrush);
         DeleteObject(blk);
