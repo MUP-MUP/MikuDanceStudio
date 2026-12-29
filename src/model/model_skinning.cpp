@@ -378,7 +378,7 @@ float ModelEdgeDistance(MMDApp* app, const mdl::ModelRecord& model, const float 
 #endif
 }
 
-void SkinPmd(const mdl::ModelRecord* model, float edgeDistance, bool parallel,
+void SkinPmd(const mdl::ModelRecord* model, float edgeDistance, bool parallel = false,
              mdl::EdgeVertex* edgeVertices,
              mdl::SkinnedVertexBase* mainVertices) {
     const auto* vertices = model->rawVertices;
@@ -402,7 +402,7 @@ void SkinPmd(const mdl::ModelRecord* model, float edgeDistance, bool parallel,
 }
 
 template <std::size_t AdditionalUvCount>
-void SkinPmx(const mdl::ModelRecord* model, float edgeDistance, bool opaqueEdge, bool parallel,
+void SkinPmx(const mdl::ModelRecord* model, float edgeDistance, bool opaqueEdge, bool parallel = false,
              mdl::EdgeVertex* edgeVertices, mdl::SkinnedVertex<AdditionalUvCount>* mainVertices) {
     const mdl::ModelRecord& record = *model;
     const std::uint32_t vertexCount = record.vertexCount;
