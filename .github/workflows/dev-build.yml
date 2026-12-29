@@ -7,6 +7,14 @@ on:
       - main
     paths:
       - '.github/workflows/dev-build.yml'
+      - 'src/**'
+      - 'include/**'
+      - 'tests/**'
+      - 'CMakeLists.txt'
+      - 'conanfile.*'
+      - 'recipes/**'
+      - 'profiles/**'
+      - 'scripts/**'
 
 permissions:
   contents: read
