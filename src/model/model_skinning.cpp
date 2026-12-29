@@ -570,10 +570,10 @@ void UpdateModelVertexBuffers(MMDApp* app, mdl::ModelRecord* model, const float 
 
     auto* edgeVertices = static_cast<mdl::EdgeVertex*>(edges);
     // The MSVC OpenMP worker pool spin-waits after a parallel region, so
-    // entering it while editing keeps many cores busy indefinitely. Only
-    // skin in parallel during playback/recording, where throughput matters
-    // and the region is re-entered every frame anyway.
-    const bool parallel = app->PlaybackActive() != 0 || app->RecordingWindow() != nullptr;
+    // entering it every frame keeps many cores busy indefinitely, in the
+    // editor and during playback alike. Skin serially except while
+    // recording, where throughput matters more than CPU use.
+    const bool parallel = app->RecordingWindow() != nullptr;
     if (pmx) {
         const bool opaque = app->state.selfShadowEnabled != 0;
         mdl::WritePmxVertices(additionalUvs, vertices, [&](auto* output) {
