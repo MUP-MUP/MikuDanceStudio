@@ -25,12 +25,14 @@ class MikuDanceStudioConan(ConanFile):
     requires = (
         "bullet275/2.75",
         "alembic/1.8.8",
+        "lua/5.4.6",
     )
 
     default_options = {
         "alembic/*:shared": False,
         "alembic/*:with_hdf5": False,
         "imath/*:shared": False,
+        "lua/*:shared": False,
     }
 
     # Sources stay in the source folder; nothing is packaged from here yet.

@@ -47,6 +47,7 @@ endif()
 # ---------------------------------------------------------------------------
 find_package(BULLET275 REQUIRED)
 find_package(Alembic REQUIRED)
+find_package(lua REQUIRED)
 if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
     add_subdirectory(src/math/mmd_compat)
 endif()
@@ -145,6 +146,8 @@ add_library(mikudancestudio_core STATIC
     src/io/vmd_load.cpp
     src/io/vmd_save.cpp
     src/io/alembic_export.cpp
+    src/window/custom_menus.cpp
+    src/script/lua_script.cpp
     src/io/pmm_project.cpp
     src/io/pmm_scene.cpp
     src/io/pmm_load_v2.cpp
@@ -212,6 +215,7 @@ target_include_directories(mikudancestudio_core PUBLIC ${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(mikudancestudio_core PUBLIC
     BULLET275::BULLET275
     Alembic::Alembic
+    lua::lua
     user32      # RegisterClass / CreateWindow / MessageBox
     gdi32       # CreateSolidBrush / GetStockObject
     msimg32     # GradientFill (0x40DF10 panel fill)
