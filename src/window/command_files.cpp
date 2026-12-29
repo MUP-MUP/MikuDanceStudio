@@ -3,6 +3,12 @@
 #include "file_dialog.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <cwchar>
+#include <string>
+#include <vector>
+
+#include "mikudancestudio/menu_commands.h"
 
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/motion_files.hpp"
@@ -87,9 +93,10 @@ void OpenProject(MMDApp& app) {
 
 void SaveProject(MMDApp& app) {
     app.LetterKeyState(LetterKey::S) = 1;
-    if (*app.EnvFileName())
+    if (*app.EnvFileName()) {
         SaveSceneFile(app);
-    else
+        AddRecentProject(app, app.EnvFileName());
+    } else
         SaveProjectAs(app);
 }
 
@@ -100,6 +107,7 @@ void SaveProjectAs(MMDApp& app) {
     if (ChooseOutput(app, Output::Project, path)) {
         wcscpy_s(app.state.envFileName, path);
         SaveSceneFile(app);
+        AddRecentProject(app, path);
     }
 }
 
@@ -147,5 +155,139 @@ void SaveMotion(MMDApp& app) {
     Path path;
     if (ChooseOutput(app, Output::Motion, path))
         SaveVmdFile(app, path);
+}
+
+// --- recent PMM projects (Data\recent_pmm.txt, UTF-8, newest first) -------
+namespace {
+constexpr std::size_t kRecentLimit = 10;
+std::vector<std::wstring> g_recentProjects;
+bool g_recentLoaded = false;
+HMENU g_recentMenu = nullptr;
+bool g_recentSeparatorAdded = false;
+
+std::wstring RecentFilePath(MMDApp& app) {
+    return std::wstring(app.ExeDir()) + L"Data\\recent_pmm.txt";
+}
+
+void LoadRecentProjects(MMDApp& app) {
+    if (g_recentLoaded)
+        return;
+    g_recentLoaded = true;
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, RecentFilePath(app).c_str(), L"rb") != 0 || !stream)
+        return;
+    char line[1024];
+    while (std::fgets(line, sizeof(line), stream) && g_recentProjects.size() < kRecentLimit) {
+        std::string utf8(line);
+        while (!utf8.empty() && (utf8.back() == '\n' || utf8.back() == '\r'))
+            utf8.pop_back();
+        if (utf8.empty())
+            continue;
+        const int size = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+        if (size <= 1)
+            continue;
+        std::wstring wide(static_cast<std::size_t>(size - 1), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, wide.data(), size);
+        g_recentProjects.push_back(wide);
+    }
+    std::fclose(stream);
+}
+
+void SaveRecentProjects(MMDApp& app) {
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, RecentFilePath(app).c_str(), L"wb") != 0 || !stream)
+        return;
+    for (const auto& path : g_recentProjects) {
+        const int size = WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, nullptr, 0, nullptr,
+                                             nullptr);
+        if (size <= 1)
+            continue;
+        std::string utf8(static_cast<std::size_t>(size - 1), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, utf8.data(), size, nullptr, nullptr);
+        std::fwrite(utf8.data(), 1, utf8.size(), stream);
+        std::fputc('\n', stream);
+    }
+    std::fclose(stream);
+}
+} // namespace
+
+void RefreshRecentMenu(MMDApp& app) {
+    LoadRecentProjects(app);
+    HMENU menu = GetMenu(app.MainWindow());
+    if (!menu)
+        return;
+    HMENU fileMenu = GetSubMenu(menu, 0);
+    if (!fileMenu)
+        return;
+    if (g_recentMenu) {
+        for (int i = GetMenuItemCount(fileMenu) - 1; i >= 0; --i) {
+            if (GetSubMenu(fileMenu, i) == g_recentMenu)
+                RemoveMenu(fileMenu, static_cast<UINT>(i), MF_BYPOSITION);
+        }
+        DestroyMenu(g_recentMenu);
+        g_recentMenu = nullptr;
+    }
+    g_recentMenu = CreatePopupMenu();
+    if (g_recentProjects.empty()) {
+        AppendMenuW(g_recentMenu, MF_STRING | MF_GRAYED, 0,
+                    app.EnglishUI() ? L"(none)" : L"(\u306a\u3057)");
+    } else {
+        for (std::size_t i = 0; i < g_recentProjects.size() && i < kRecentLimit; ++i) {
+            const std::wstring& path = g_recentProjects[i];
+            const std::size_t slash = path.find_last_of(L"\\/");
+            std::wstring label = slash == std::wstring::npos ? path : path.substr(slash + 1);
+            // Escape & so filenames are not treated as mnemonics.
+            for (std::size_t pos = 0; (pos = label.find(L'&', pos)) != std::wstring::npos;
+                 pos += 2)
+                label.insert(pos, 1, L'&');
+            const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+            AppendMenuW(g_recentMenu, MF_STRING | (exists ? 0 : MF_GRAYED),
+                        MDS_CMD_RECENT_PROJECT_FIRST + static_cast<UINT>(i), label.c_str());
+        }
+    }
+    if (!g_recentSeparatorAdded) {
+        AppendMenuW(fileMenu, MF_SEPARATOR, 0, nullptr);
+        g_recentSeparatorAdded = true;
+    }
+    AppendMenuW(fileMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_recentMenu),
+                app.EnglishUI() ? L"Recent projects" : L"\u6700\u8fd1\u4f7f\u3063\u305f\u30d7\u30ed\u30b8\u30a7\u30af\u30c8");
+    DrawMenuBar(app.MainWindow());
+}
+
+void AddRecentProject(MMDApp& app, const wchar_t* path) {
+    if (!path || !*path)
+        return;
+    LoadRecentProjects(app);
+    const std::wstring entry(path);
+    g_recentProjects.erase(
+        std::remove_if(g_recentProjects.begin(), g_recentProjects.end(),
+                       [&](const std::wstring& item) { return _wcsicmp(item.c_str(), path) == 0; }),
+        g_recentProjects.end());
+    g_recentProjects.insert(g_recentProjects.begin(), entry);
+    if (g_recentProjects.size() > kRecentLimit)
+        g_recentProjects.resize(kRecentLimit);
+    SaveRecentProjects(app);
+    RefreshRecentMenu(app);
+}
+
+void OpenRecentProject(MMDApp& app, int index) {
+    LoadRecentProjects(app);
+    if (index < 0 || static_cast<std::size_t>(index) >= g_recentProjects.size())
+        return;
+    const std::wstring path = g_recentProjects[static_cast<std::size_t>(index)];
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        g_recentProjects.erase(g_recentProjects.begin() + index);
+        SaveRecentProjects(app);
+        RefreshRecentMenu(app);
+        if (app.EnglishUI())
+            MessageBoxA(app.MainWindow(), "The file no longer exists.", "recent projects",
+                        MB_OK | MB_TOPMOST);
+        else
+            JapaneseMessage(app, L"\u30d5\u30a1\u30a4\u30eb\u304c\u898b\u3064\u304b\u308a\u307e\u305b\u3093\u3002",
+                            L"\u6700\u8fd1\u4f7f\u3063\u305f\u30d7\u30ed\u30b8\u30a7\u30af\u30c8", MB_OK | MB_TOPMOST);
+        return;
+    }
+    if (ConfirmOpenProject(app, true))
+        OpenProjectPath(app, path.c_str());
 }
 } // namespace mikudancestudio::files

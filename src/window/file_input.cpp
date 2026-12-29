@@ -81,6 +81,7 @@ void Load(MMDApp& app, Type type, const wchar_t* path, Source source,
     case Type::Project:
         wcscpy_s(app.state.envFileName, path);
         LoadSceneFile(app);
+        AddRecentProject(app, path);
         return;
     case Type::Model:
         LoadModelFile(&app, path);
@@ -173,6 +174,10 @@ void Open(MMDApp& app, Type type) {
     Path path;
     if (ChooseInput(app, type, path))
         Load(app, type, path, Source::Dialog);
+}
+
+void OpenProjectPath(MMDApp& app, const wchar_t* path) {
+    Load(app, Type::Project, path, Source::Dialog);
 }
 
 void OpenStartupFile(MMDApp& app) {

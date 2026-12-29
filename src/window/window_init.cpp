@@ -332,6 +332,7 @@ WindowStartup InitMainWindowAndD3D(MMDApp* app, HINSTANCE hInstance, int nShowCm
                         s.EnglishUI() ? L"Export Alembic (.abc)" : L"Alembic\u66f8\u304d\u51fa\u3057 (.abc)");
         }
     }
+    files::RefreshRecentMenu(*app);
     if (checkMenu119) { // 0x47BFF5
         HMENU menu = GetMenu(static_cast<HWND>(s.Hwnd()));
         CheckMenuItem(menu, MDS_CMD_TOGGLE_ALWAYS_ON_TOP, MF_CHECKED);

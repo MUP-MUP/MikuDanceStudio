@@ -55,5 +55,9 @@ void SaveMotion(MMDApp& app);
 bool ConfirmOpenProject(MMDApp& app, bool topmost);
 void Open(MMDApp& app, Type type);
 void OpenStartupFile(MMDApp& app);
+void OpenProjectPath(MMDApp& app, const wchar_t* path);
+void AddRecentProject(MMDApp& app, const wchar_t* path);
+void RefreshRecentMenu(MMDApp& app);
+void OpenRecentProject(MMDApp& app, int index);
 } // namespace files
 } // namespace mikudancestudio
