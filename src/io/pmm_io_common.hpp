@@ -85,6 +85,23 @@ inline PmmIoBuffer& PmmBuffer() {
 
 inline constexpr std::size_t kPmmBufferSize = 1u << 20; // 1 MiB
 
+// Logical stream position. Buffered read-ahead leaves the raw descriptor
+// up to kPmmBufferSize bytes past the bytes actually consumed, and buffered
+// writes leave it behind; _telli64 alone is therefore wrong for any
+// remaining-length check (it made small PMM files fail mapping-table
+// validation). Account for the buffered remainder/fill.
+inline std::int64_t LogicalTell(int fd) {
+    const std::int64_t raw = _telli64(fd);
+    if (raw < 0)
+        return raw;
+    const PmmIoBuffer& buffer = PmmBuffer();
+    if (buffer.fd != fd)
+        return raw;
+    if (buffer.writing)
+        return raw + static_cast<std::int64_t>(buffer.pos);
+    return raw - static_cast<std::int64_t>(buffer.end - buffer.pos);
+}
+
 inline void FlushPmmBuffer(int fd) {
     PmmIoBuffer& buffer = PmmBuffer();
     if (buffer.fd != fd)

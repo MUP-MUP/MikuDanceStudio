@@ -122,7 +122,7 @@ void LogPmmModelStage(int fd, const char* stage, std::int32_t fileCount, std::in
     fprintf(stream,
             "stage=%s file_pos=%ld file_count=%ld model_count=%ld "
             "model_data=%p\r\n",
-            stage, fd >= 0 ? _tell(fd) : -1L, static_cast<long>(fileCount),
+            stage, fd >= 0 ? static_cast<long>(LogicalTell(fd)) : -1L, static_cast<long>(fileCount),
             static_cast<long>(modelCount), modelData);
     fclose(stream);
 }
@@ -138,7 +138,7 @@ void LogPmmHeapState(int fd, const char* stage) {
         return;
     const BOOL intact = HeapValidate(GetProcessHeap(), 0, nullptr);
     fprintf(stream, "stage=heap-%s intact=%d file_pos=%ld\r\n", stage, intact != FALSE ? 1 : 0,
-            _tell(fd));
+            static_cast<long>(LogicalTell(fd)));
     fclose(stream);
 }
 #else
@@ -235,7 +235,7 @@ bool ReadMappingTable(int fd, std::int32_t& count, std::unique_ptr<Entry[]>& tab
         return false;
     if (count == 0)
         return true;
-    if (count > _filelengthi64(fd) - _telli64(fd))
+    if (count > _filelengthi64(fd) - LogicalTell(fd))
         return false;
     if (!skip)
         table = std::make_unique<Entry[]>(count);
