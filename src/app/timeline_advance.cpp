@@ -82,7 +82,8 @@ void InterpolateCamera(MMDApp& app, const mdl::CameraKey& left, const mdl::Camer
         blend(static_cast<Real>(left.fov), static_cast<Real>(right.fov), CameraEase(right, 5, t));
 }
 
-void ApplyCamera(MMDApp& app, const mdl::CameraKey& key, FrameTime frame, bool seek) {
+void ApplyCamera(MMDApp& app, const mdl::CameraKey& key, FrameTime frame, bool seek,
+                 bool suppressPanel = false) {
     const bool between = frame < static_cast<FrameTime>(key.frame);
     const auto& left = between ? app.CameraKeys()[key.previous] : key;
     // Adjacent camera keys are a cut even on a fractional playback tick.
@@ -102,7 +103,7 @@ void ApplyCamera(MMDApp& app, const mdl::CameraKey& key, FrameTime frame, bool s
     }
     app.CameraPerspective() = left.perspective;
     app.ViewOffsetX() = app.ViewOffsetY() = 0;
-    if (seek && left.parentModel != app.CameraParentModel())
+    if (seek && !suppressPanel && left.parentModel != app.CameraParentModel())
         RefillBoneRegisterCombo(&app, left.parentModel);
     app.CameraParentModel() = left.parentModel;
     app.CameraParentBone() = left.parentBone;
@@ -201,6 +202,22 @@ void ReloadModels(MMDApp* app) {
     timeline::AdvanceTrack(app->CameraKeys(), index, frame);
     ApplyCamera(*app, app->CameraKeys()[index], static_cast<FrameTime>(frame), true);
     RefreshCameraPanel(*app);
+}
+
+void SampleCameraTrackAtCurrentFrame(MMDApp* app) {
+    // PiP sampling: same track lookup as ReloadModels, but no panel refresh
+    // and fractional interpolation while playing. In model-edit mode the
+    // camera track is otherwise not applied (UpdateSceneTracks skips it),
+    // so the shared rotation/distance fields hold the editing view.
+    if (!app || !app->CameraKeys())
+        return;
+    const bool playing = app->PlaybackActive() != 0;
+    const FrameTime frame =
+        playing ? timeline::PlaybackFrame(app->PlaybackCursorSeconds())
+                : static_cast<FrameTime>(app->CurrentFrame() > 0 ? app->CurrentFrame() : 0);
+    std::uint32_t index = 0;
+    timeline::AdvanceTrack(app->CameraKeys(), index, frame);
+    ApplyCamera(*app, app->CameraKeys()[index], frame, !playing, true);
 }
 
 void InitializeSceneTracks(MMDApp& app) {

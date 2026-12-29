@@ -241,6 +241,167 @@ void DrawEditorOverlays(MMDApp* app, D3DRenderer* renderer, const float* world) 
                         app->SpriteOverlayPrimitiveCount());
 }
 
+// ---- Camera PiP (表示 > カメラ小窓) -------------------------------------
+// Second scene pass into a small viewport in the bottom-right corner,
+// showing the camera-track view while the main viewport stays in
+// model-edit view. Runs inside the same BeginScene/EndScene as the main
+// pass (no extra Present), after the accessory screen texture update and
+// editor overlays, so captures/AVI never contain it (also skipped while
+// recording). Everything the pass mutates is snapshotted and restored:
+// the camera fields are shared with the editing view, so sampling the
+// camera track would otherwise destroy the edit view's rotation/distance.
+//
+// Limitations (prototype): skipped when MME effects are active, in camera
+// mode, while camera tracking (follow) is on, in stereo, and during
+// recording/dialog modes; background picture/AVI quads are not drawn in
+// the PiP (they are screen-space quads sized for the main viewport and
+// would only crop); light/self-shadow/gravity tracks are not sampled, so
+// PiP lighting follows the current edit state; the scene is drawn twice,
+// so frame cost roughly doubles while enabled.
+void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
+    auto* device = renderer->device;
+    if (!CameraPipEnabled() || app->CameraMode() != 0 ||
+        app->state.followCameraEnabled != 0 || app->RecordingWindow() != nullptr ||
+        app->FrameCopyOrPhysicsDialog() != 0 || app->state.accessoryEditDialogOpen != 0 ||
+        renderer->stereoEnabled != 0 || mme::EffectsActive())
+        return;
+
+    D3DVIEWPORT9 mainViewport{};
+    if (FAILED(device->GetViewport(&mainViewport)) || mainViewport.Width < 320 ||
+        mainViewport.Height < 240)
+        return;
+    // Same aspect as the main viewport (= render aspect), so the existing
+    // projection aspect stays correct for the PiP.
+    DWORD pipWidth = mainViewport.Width / 4;
+    if (pipWidth < 160)
+        pipWidth = 160;
+    if (pipWidth > 480)
+        pipWidth = 480;
+    const DWORD pipHeight = pipWidth * mainViewport.Height / mainViewport.Width;
+    constexpr DWORD kMargin = 12;
+    constexpr DWORD kBorder = 2;
+    if (pipWidth + kMargin + kBorder * 2 >= mainViewport.Width ||
+        pipHeight + kMargin + kBorder * 2 >= mainViewport.Height)
+        return;
+    D3DVIEWPORT9 pipViewport{};
+    pipViewport.X = mainViewport.X + mainViewport.Width - kMargin - pipWidth;
+    pipViewport.Y = mainViewport.Y + mainViewport.Height - kMargin - pipHeight;
+    pipViewport.Width = pipWidth;
+    pipViewport.Height = pipHeight;
+    pipViewport.MinZ = 0.0f;
+    pipViewport.MaxZ = 1.0f;
+
+    // Snapshot app state the camera sampling + scene pass can mutate.
+    struct Snapshot {
+        float cameraPosition[3];
+        float pitch, yaw, roll, distance, fov, viewOffsetX, viewOffsetY;
+        std::uint8_t perspective, cameraMode, pictureBackground;
+        std::uint32_t aviBackground;
+        std::int32_t parentModel, parentBone, renderPassCount;
+        D3DMATRIX attachmentBasis, viewRotation, worldViewProjection, lightViewProjection;
+        D3DLIGHT9 sceneLight;
+        AccessoryRenderPass activePass;
+        void* activeObject;
+    } saved{};
+    std::memcpy(saved.cameraPosition, app->CameraPosition(), sizeof(saved.cameraPosition));
+    saved.pitch = app->CameraPitch();
+    saved.yaw = app->CameraYaw();
+    saved.roll = app->CameraRoll();
+    saved.distance = app->CameraDistance();
+    saved.fov = app->CameraFov();
+    saved.viewOffsetX = app->ViewOffsetX();
+    saved.viewOffsetY = app->ViewOffsetY();
+    saved.perspective = app->CameraPerspective();
+    saved.cameraMode = app->CameraMode();
+    saved.pictureBackground = app->PictureBackgroundEnabled();
+    saved.aviBackground = app->AviBackgroundEnabled();
+    saved.parentModel = app->CameraParentModel();
+    saved.parentBone = app->CameraParentBone();
+    saved.renderPassCount = app->state.renderPassCount;
+    saved.attachmentBasis = app->CameraAttachmentBasis();
+    saved.viewRotation = app->ViewRotationTransform();
+    saved.worldViewProjection = app->WorldViewProjection();
+    saved.lightViewProjection = app->LightViewProjection();
+    saved.sceneLight = app->SceneLight();
+    saved.activePass = app->ActiveRenderPass();
+    saved.activeObject = app->ActiveRenderObject();
+
+    D3DMATRIX savedWorld{}, savedView{}, savedProjection{};
+    device->GetTransform(D3DTS_WORLD, &savedWorld);
+    device->GetTransform(D3DTS_VIEW, &savedView);
+    device->GetTransform(D3DTS_PROJECTION, &savedProjection);
+    static constexpr D3DRENDERSTATETYPE kSavedStates[] = {
+        D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND,     D3DRS_DESTBLEND,  D3DRS_ZENABLE,
+        D3DRS_ZFUNC,            D3DRS_LIGHTING,     D3DRS_CULLMODE,   D3DRS_FILLMODE,
+        D3DRS_ALPHATESTENABLE,  D3DRS_STENCILENABLE, D3DRS_NORMALIZENORMALS,
+    };
+    DWORD savedStates[(sizeof(kSavedStates) / sizeof(kSavedStates[0]))] = {};
+    for (std::size_t i = 0; i < (sizeof(kSavedStates) / sizeof(kSavedStates[0])); ++i)
+        device->GetRenderState(kSavedStates[i], &savedStates[i]);
+
+    const D3DCOLOR clearColor = ViewportClearColor(app);
+    DWORD clearFlags = D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER;
+    if (renderer->stencilAvailable != 0)
+        clearFlags |= D3DCLEAR_STENCIL;
+
+    // Border: clear a slightly larger rect, then the PiP rect inside it.
+    D3DVIEWPORT9 borderViewport = pipViewport;
+    borderViewport.X -= kBorder;
+    borderViewport.Y -= kBorder;
+    borderViewport.Width += kBorder * 2;
+    borderViewport.Height += kBorder * 2;
+    device->SetViewport(&borderViewport);
+    device->Clear(0, nullptr, clearFlags, 0xFF14B8A6u, 1.0f, 0);
+    device->SetViewport(&pipViewport);
+    device->Clear(0, nullptr, clearFlags, clearColor, 1.0f, 0);
+
+    app->CameraMode() = 1;
+    app->PictureBackgroundEnabled() = 0;
+    app->AviBackgroundEnabled() = 0;
+    SampleCameraTrackAtCurrentFrame(app);
+    const auto pipFrame = SetupFrameWorldTransform(app);
+    app->state.renderPassCount = 1;
+    DrawScenePasses(app, pipFrame);
+    // ComposeSelfShadow is a screen-space quad sized for the main
+    // viewport; the effect pass already shades with the shadow map.
+
+    // Restore app state.
+    std::memcpy(app->CameraPosition(), saved.cameraPosition, sizeof(saved.cameraPosition));
+    app->CameraPitch() = saved.pitch;
+    app->CameraYaw() = saved.yaw;
+    app->CameraRoll() = saved.roll;
+    app->CameraDistance() = saved.distance;
+    app->CameraFov() = saved.fov;
+    app->ViewOffsetX() = saved.viewOffsetX;
+    app->ViewOffsetY() = saved.viewOffsetY;
+    app->CameraPerspective() = saved.perspective;
+    app->CameraMode() = saved.cameraMode;
+    app->PictureBackgroundEnabled() = saved.pictureBackground;
+    app->AviBackgroundEnabled() = saved.aviBackground;
+    app->CameraParentModel() = saved.parentModel;
+    app->CameraParentBone() = saved.parentBone;
+    app->state.renderPassCount = saved.renderPassCount;
+    app->CameraAttachmentBasis() = saved.attachmentBasis;
+    app->ViewRotationTransform() = saved.viewRotation;
+    app->WorldViewProjection() = saved.worldViewProjection;
+    app->LightViewProjection() = saved.lightViewProjection;
+    app->SceneLight() = saved.sceneLight;
+    app->ActiveRenderPass() = saved.activePass;
+    app->ActiveRenderObject() = saved.activeObject;
+
+    // Restore device state for the next frame / Present.
+    device->SetViewport(&mainViewport);
+    device->SetTransform(D3DTS_WORLD, &savedWorld);
+    device->SetTransform(D3DTS_VIEW, &savedView);
+    device->SetTransform(D3DTS_PROJECTION, &savedProjection);
+    device->SetLight(0, &app->SceneLight());
+    for (std::size_t i = 0; i < (sizeof(kSavedStates) / sizeof(kSavedStates[0])); ++i)
+        device->SetRenderState(kSavedStates[i], savedStates[i]);
+    device->SetTexture(0, nullptr);
+    device->SetVertexShader(nullptr);
+    device->SetPixelShader(nullptr);
+}
+
 } // namespace
 
 bool RenderFrameScene(MMDApp* app) {
@@ -274,6 +435,8 @@ bool RenderFrameScene(MMDApp* app) {
         capture::UpdateAccessoryTexture(*app);
     if (!capturing)
         DrawEditorOverlays(app, renderer, world);
+    if (!capturing)
+        DrawCameraPip(app, renderer);
 
     const HRESULT hr = mme::EndScene(app, device);
     DumpAccessoryScreenTexture(app, device);

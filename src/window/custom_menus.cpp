@@ -28,6 +28,8 @@ namespace {
 
 HMENU g_scriptMenu = nullptr;
 HMENU g_optionsMenu = nullptr;
+HMENU g_viewMenu = nullptr; // 表示 (rebuilt below; hosts カメラ小窓)
+bool g_cameraPipEnabled = false; // in-memory only (prototype)
 HMENU g_oldMenuCopy = nullptr; // オプション > 旧メニュー (copies live under it)
 std::vector<HMENU> g_originalSubmenus; // parallel to copies under g_oldMenuCopy
 std::vector<std::wstring> g_recentScripts;
@@ -539,6 +541,10 @@ void SyncCustomMenuChecks(MMDApp* app) {
             ApplyMenuStates(g_oldMenuCopy, states);
         }
     }
+    if (g_viewMenu) {
+        CheckMenuItem(g_viewMenu, MDS_CMD_TOGGLE_CAMERA_PIP,
+                      MF_BYCOMMAND | (g_cameraPipEnabled ? MF_CHECKED : MF_UNCHECKED));
+    }
     if (g_optionsMenu) {
         const int mode = LoadBgMode(*app);
         CheckMenuRadioItem(g_optionsMenu, MDS_CMD_BG_WHITE, MDS_CMD_BG_BLACK,
@@ -633,6 +639,13 @@ void SetupCustomMenus(MMDApp* app) {
     ModifyMenuW(newView, MDS_CMD_TOGGLE_INFORMATION, MF_BYCOMMAND | MF_STRING,
                 MDS_CMD_TOGGLE_INFORMATION,
                 english ? L"Frame rate display" : L"フレームレート表示");
+    // カメラ小窓 is a new command with no original-menu item to harvest, so
+    // it cannot go in kViewIds (BuildMenuFromIds skips unknown IDs);
+    // append it directly. It has no 旧メニュー copy to keep in sync.
+    AppendMenuW(newView, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(newView, MF_STRING | (g_cameraPipEnabled ? MF_CHECKED : MF_UNCHECKED),
+                MDS_CMD_TOGGLE_CAMERA_PIP, english ? L"Camera PiP" : L"カメラ小窓");
+    g_viewMenu = newView;
     HMENU newPhysics = BuildMenuFromIds(items, kPhysicsIds, _countof(kPhysicsIds));
 
     g_scriptMenu = CreatePopupMenu();
@@ -702,7 +715,17 @@ void SetupCustomMenus(MMDApp* app) {
     InvalidateRect(window, nullptr, TRUE);
 }
 
+bool CameraPipEnabled() {
+    return g_cameraPipEnabled;
+}
+
 bool HandleCustomMenuCommand(MMDApp* app, int id) {
+    if (id == MDS_CMD_TOGGLE_CAMERA_PIP) {
+        g_cameraPipEnabled = !g_cameraPipEnabled;
+        SyncCustomMenuChecks(app);
+        InvalidateRect(app->MainWindow(), nullptr, FALSE);
+        return true;
+    }
     if (id >= MDS_CMD_BG_WHITE && id <= MDS_CMD_BG_BLACK) {
         SetBgMode(*app, id - MDS_CMD_BG_WHITE);
         return true;

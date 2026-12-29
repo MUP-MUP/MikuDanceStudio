@@ -162,6 +162,11 @@ void ExportAlembic(MMDApp* app);
 void SetupCustomMenus(MMDApp* app);
 bool HandleCustomMenuCommand(MMDApp* app, int id);
 void SyncCustomMenuChecks(MMDApp* app);
+// Camera PiP (表示 > カメラ小窓): toggle state lives in custom_menus.cpp.
+bool CameraPipEnabled();
+// Apply the camera track at the current frame (fractional while playing)
+// without touching panel UI. Caller snapshots/restores the camera fields.
+void SampleCameraTrackAtCurrentFrame(MMDApp* app);
 std::uint32_t ViewportClearColor(MMDApp* app);
 void RunLuaScript(MMDApp* app, const wchar_t* path);
 // PMX material name retained in a side table at load (records are ABI-fixed).
