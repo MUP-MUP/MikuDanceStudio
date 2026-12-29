@@ -31,6 +31,9 @@
 #include "mikudancestudio/ported_funcs.hpp"
 
 namespace mikudancestudio {
+
+void InitializeSceneTracks(MMDApp& app);
+
 namespace {
 
 using namespace Alembic::Abc;
@@ -370,15 +373,16 @@ bool AskRange(HWND owner, RangeRequest& request) {
     return result == IDOK && request.accepted;
 }
 
-bool CancelRequested() {
-    MSG message;
-    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-        if (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE)
-            return true;
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
-    }
-    return false;
+// Poll Esc without pumping messages: dispatching WM_PAINT here re-enters
+// FrameDriver, whose clock-based PlaybackCatchup sees a stale playback
+// anchor, finishes "playback" and restores SavedPlaybackPhysicsMode
+// (often 0), silently disabling physics for the rest of the export and
+// in the editor afterwards.
+bool CancelRequested(bool& escWasDown) {
+    const bool down = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+    const bool pressed = down && !escWasDown;
+    escWasDown = down;
+    return pressed;
 }
 
 } // namespace
@@ -414,8 +418,16 @@ void ExportAlembic(MMDApp* app) {
 
     const int savedFrame = app->CurrentFrame();
     const float savedCursor = app->PlaybackCursorSeconds();
+    const float savedStartSeconds = app->PlaybackStartSeconds();
+    const float savedEndSeconds = app->PlaybackEndSeconds();
+    const std::uint32_t savedAnchorLow = app->PlaybackClockAnchorLow();
+    const std::uint32_t savedAnchorHigh = app->PlaybackClockAnchorHigh();
+    const int savedPhysicsMode = app->PlaybackPhysicsMode();
+    const int savedSavedPhysicsMode = app->SavedPlaybackPhysicsMode();
     const std::uint8_t savedPlayback = app->PlaybackActive();
     const std::uint8_t savedMessageSeen = app->state.messageSeen;
+    const std::uint8_t savedAccessoryDialog = app->state.accessoryEditDialogOpen;
+    const float savedDtBudget = g_CatchupDtBudget;
     std::vector<unsigned char> savedLoadComplete;
     for (auto* model : models)
         savedLoadComplete.push_back(model->loadComplete);
@@ -435,33 +447,50 @@ void ExportAlembic(MMDApp* app) {
             BuildModel(entries[i], archive.getTop(), timeSampling, static_cast<int>(i), usedNames);
         }
 
-        const int mode = app->PlaybackPhysicsMode();
+        // Respect the editor physics mode, except the playback option
+        // that forces ON/OFF mode during playback (UpdateBoneFrames).
+        const int mode = app->state.playbackAlwaysOnOffMode ? 2 : savedPhysicsMode;
+        app->PlaybackPhysicsMode() = mode;
+        app->SavedPlaybackPhysicsMode() = mode;
         app->PlaybackActive() = 1;
+        app->state.accessoryEditDialogOpen = 0;
         app->state.messageSeen = 2;
 
-        // Seek to the start frame and settle physics there, then advance
-        // sequentially like AVI recording so physics history is preserved.
-        app->CurrentFrame() = request.startFrame;
-        RefreshAfterFrameApply(app);
-        app->PlaybackCursorSeconds() = static_cast<float>(request.startFrame) / 30.0f;
-        // AdvanceModelKeyframes relies on per-track cursors initialized at
-        // playback start; without this the stale editor cursors interpolate
-        // from wrong keys and the model starts squashed/lying down.
-        for (auto* model : app->state.modelSlots)
-            if (model)
-                InitModelTrackCursors(model, app->PlaybackCursorSeconds(), mode);
+        // Simulate from frame 0 so physics history and track cursors do
+        // not depend on where the editor indicator happened to be; only
+        // write samples from the requested start frame.
+        const int simStart = request.startFrame > 0 ? 0 : request.startFrame;
+        app->CurrentFrame() = simStart;
+        app->PlaybackStartSeconds() = static_cast<float>(simStart) / 30.0f;
+        app->PlaybackEndSeconds() = static_cast<float>(request.endFrame) / 30.0f;
+        app->PlaybackCursorSeconds() = app->PlaybackStartSeconds();
+        app->PlaybackClockAnchorLow() = app->TimeNowLow();
+        app->PlaybackClockAnchorHigh() = app->TimeNowHigh();
+        for (auto* model : app->state.modelSlots) {
+            if (!model)
+                continue;
+            SeekModelFrame(*model, simStart, mode);
+            InitModelTrackCursors(model, app->PlaybackCursorSeconds(), mode);
+            // Re-sync rigid bodies with the mode; they may have been left
+            // kinematic by an earlier physics-off state.
+            ApplyModelBonePhysicsMode(model, mode);
+        }
+        InitializeSceneTracks(*app);
         PlaybackPoseAdvance(app, 0);
         // Evaluate the start pose and sync kinematic bodies before the
         // physics reset/settle so rigid bodies reset onto the posed model,
-        // not the previous editor pose.
-        EvaluateModelPoses(*app, false, mode);
+        // not the previous editor pose. Mode 0 here matches PhysicsFrame's
+        // settle evaluation (keyframe pose, not stale physics readback).
+        EvaluateModelPoses(*app, false, 0);
         SyncKinematicBodies(*app);
         app->PhysicsResetPending() = 1;
         g_CatchupDtBudget = kPhysicsStep;
+        app->state.messageSeen = 2;
         PhysicsFrame(app, 0);
 
-        for (int frame = request.startFrame; frame <= request.endFrame; ++frame) {
-            if (frame > request.startFrame) {
+        bool escWasDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+        for (int frame = simStart; frame <= request.endFrame; ++frame) {
+            if (frame > simStart) {
                 const float target = static_cast<float>(frame) / 30.0f;
                 float& cursor = app->PlaybackCursorSeconds();
                 if (mode >= 1 && app->Physics() && app->Physics()->world) {
@@ -475,13 +504,17 @@ void ExportAlembic(MMDApp* app) {
                     }
                 }
                 cursor = target;
+                app->CurrentFrame() = frame;
                 PlaybackPoseAdvance(app, 0);
                 g_CatchupDtBudget = kPhysicsStep;
+                app->state.messageSeen = 2; // PhysicsFrame gate
                 PhysicsFrame(app, 0);
             }
-            for (auto& entry : entries)
-                ok = WriteSample(*app, entry, request.scale) && ok;
-            if ((frame & 7) == 0 && CancelRequested()) {
+            if (frame >= request.startFrame) {
+                for (auto& entry : entries)
+                    ok = WriteSample(*app, entry, request.scale) && ok;
+            }
+            if (CancelRequested(escWasDown)) {
                 cancelled = true;
                 break;
             }
@@ -491,13 +524,29 @@ void ExportAlembic(MMDApp* app) {
         MessageBoxA(owner, error.what(), "Alembic export failed", MB_OK | MB_ICONERROR);
     }
 
-    // Restore the editing session; physics state cannot be restored, so
-    // request a settle at the original frame.
+    // Restore the editing session so editor physics keeps working:
+    // physics mode (and rigid-body kinematic/dynamic flags), playback
+    // clock state, gates, and a settle at the original frame. Physics
+    // history itself cannot be restored, matching a frame seek.
     app->PlaybackActive() = savedPlayback;
-    app->state.messageSeen = savedMessageSeen;
+    app->PlaybackPhysicsMode() = savedPhysicsMode;
+    app->SavedPlaybackPhysicsMode() = savedSavedPhysicsMode;
+    app->PlaybackStartSeconds() = savedStartSeconds;
+    app->PlaybackEndSeconds() = savedEndSeconds;
+    app->PlaybackClockAnchorLow() = savedAnchorLow;
+    app->PlaybackClockAnchorHigh() = savedAnchorHigh;
+    app->state.accessoryEditDialogOpen = savedAccessoryDialog;
+    g_CatchupDtBudget = savedDtBudget;
     app->CurrentFrame() = savedFrame;
+    for (auto* model : app->state.modelSlots) {
+        if (!model)
+            continue;
+        SeekModelFrame(*model, savedFrame, savedPhysicsMode);
+        ApplyModelBonePhysicsMode(model, savedPhysicsMode);
+    }
     RefreshAfterFrameApply(app);
     app->PlaybackCursorSeconds() = savedCursor;
+    app->state.messageSeen = savedMessageSeen ? savedMessageSeen : 1;
     app->PhysicsResetPending() = 1;
     for (std::size_t i = 0; i < models.size(); ++i)
         models[i]->loadComplete = savedLoadComplete[i];
