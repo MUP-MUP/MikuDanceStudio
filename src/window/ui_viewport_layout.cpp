@@ -13,7 +13,7 @@ void LayoutViewportPanels(MMDApp* app) {
     const HWND window = app->ViewportWindow();
     RECT client{};
     GetClientRect(window, &client);
-    const int left = app->FloatingWindow() ? 0 : app->SidebarWidth() + 9;
+    const int left = 0;
     const auto& viewport = app->ViewportRect();
     const auto move = [&](int id, int x, int y, int width, int height) {
         const HWND control = GetDlgItem(window, id);

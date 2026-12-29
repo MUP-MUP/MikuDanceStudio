@@ -9,6 +9,7 @@
 #include "mikudancestudio/bottom_panel_layout.hpp"
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
+#include "mikudancestudio/timeline_selection_grid.hpp"
 
 namespace mikudancestudio {
 
@@ -20,17 +21,18 @@ void MoveCtrl(HWND parent, int id, int x, int y, int w, int h) {
 
 void LayoutTimelineControls(HWND hwnd, int side, int bottom) {
     const int center = side / 2;
-    MoveCtrl(hwnd, panel::kUndoButton, center - 80, 21, 70, 24);
-    MoveCtrl(hwnd, panel::kRedoButton, center + 10, 21, 70, 24);
-    MoveCtrl(hwnd, panel::kPreviousFrameButton, center - 49, 67, 20, 24);
-    MoveCtrl(hwnd, panel::kNextFrameButton, center + 29, 67, 20, 24);
-    MoveCtrl(hwnd, panel::kPreviousKeyframeButton, center - 79, 69, 20, 22);
-    MoveCtrl(hwnd, panel::kNextKeyframeButton, center + 59, 69, 20, 22);
-    MoveCtrl(hwnd, panel::kCurrentFrameEdit, center - 27, 66, 54, 24);
-    MoveCtrl(hwnd, panel::kLastFrameButton, side - 30, 69, 20, 22);
-    MoveCtrl(hwnd, panel::kFirstFrameButton, 15, 69, 20, 22);
+    const int top = TimelineOriginY();
+    MoveCtrl(hwnd, panel::kUndoButton, center - 80, top + 21, 70, 24);
+    MoveCtrl(hwnd, panel::kRedoButton, center + 10, top + 21, 70, 24);
+    MoveCtrl(hwnd, panel::kPreviousFrameButton, center - 49, top + 67, 20, 24);
+    MoveCtrl(hwnd, panel::kNextFrameButton, center + 29, top + 67, 20, 24);
+    MoveCtrl(hwnd, panel::kPreviousKeyframeButton, center - 79, top + 69, 20, 22);
+    MoveCtrl(hwnd, panel::kNextKeyframeButton, center + 59, top + 69, 20, 22);
+    MoveCtrl(hwnd, panel::kCurrentFrameEdit, center - 27, top + 66, 54, 24);
+    MoveCtrl(hwnd, panel::kLastFrameButton, side - 30, top + 69, 20, 22);
+    MoveCtrl(hwnd, panel::kFirstFrameButton, 15, top + 69, 20, 22);
 
-    MoveCtrl(hwnd, panel::kTimelineVScroll, side - 19, 162, 16, bottom - 410);
+    MoveCtrl(hwnd, panel::kTimelineVScroll, side - 19, top + 162, 16, bottom - 410 - top);
     MoveCtrl(hwnd, panel::kTimelineHScroll, 97, bottom - 247, side - 116, 16);
     MoveCtrl(hwnd, panel::kShowCurrentFrameButton, 8, bottom - 247, 80, 18);
     MoveCtrl(hwnd, panel::kSelectColumnButton, center + 15, bottom - 224, 50, 18);
@@ -202,22 +204,18 @@ void LimitWindowSize(HWND window) {
                      SWP_SHOWWINDOW);
 }
 
-void ResizeSidebar(MMDApp& app, int width) {
+// Stacked layout: timeline spans the full width below the viewport.
+// SidebarWidth keeps its old meaning of timeline width for all timeline
+// paint/hit code. Origin is 0 in separate-window mode.
+void UpdateTimelineOrigin(MMDApp& app, int width, int height) {
+    app.SidebarWidth() = width - 3;
     if (app.FloatingWindow()) {
-        app.SidebarWidth() = width - 3;
-        RebuildTimelineTrackPanel(&app);
+        TimelineOriginY() = 0;
         return;
     }
-
-#if defined(_M_X64)
-    const float scaled = app.SidebarRatio() * width;
-#else
-    const double scaled = static_cast<double>(app.SidebarRatio()) * width;
-#endif
-    const int previous = app.SidebarWidth();
-    app.SidebarWidth() = std::max(250, static_cast<int>(scaled));
-    if (app.SidebarWidth() > previous)
-        PanelPaint(&app);
+    const int timelineHeight = std::clamp(height * 38 / 100, 400, 850);
+    TimelineOriginY() = std::max(200, height - 160 - timelineHeight);
+    PanelPaint(&app);
 }
 
 } // namespace
@@ -229,7 +227,7 @@ void HandleWindowSize(MMDApp* app) {
     // LimitWindowSize removed: allow maximizing on 4K displays.
     RECT client{};
     GetClientRect(hwnd, &client);
-    ResizeSidebar(*app, client.right);
+    UpdateTimelineOrigin(*app, client.right, client.bottom);
     GetClientRect(hwnd, &client);
     const int bottom = client.bottom;
     LayoutTimelineControls(hwnd, app->SidebarWidth(), bottom);
@@ -256,6 +254,7 @@ void RelayoutSidebarControls(MMDApp* app) {
     const HWND hwnd = app->MainWindow();
     RECT client{};
     GetClientRect(hwnd, &client);
+    UpdateTimelineOrigin(*app, client.right, client.bottom);
     LayoutTimelineControls(hwnd, app->SidebarWidth(), client.bottom);
     RefreshVisibleControls(hwnd, panel::kUndoButton, panel::kRedoButton);
     RefreshVisibleControls(hwnd, panel::kSelectRangeButton, panel::kRangeStopEdit);

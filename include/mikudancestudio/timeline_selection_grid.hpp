@@ -10,12 +10,19 @@ inline constexpr int kTimelineFrameColumnWidth = 13;
 inline constexpr int kTimelineTrackRowHeight = 14;
 inline constexpr int kTimelineFirstFrameX = 100;
 
-inline constexpr int kTimelineFirstTrackY = 160;
+// Timeline sits below the viewport: all timeline Y coordinates are offset
+// by this origin (0 in separate-window mode). Set on window resize.
+inline int& TimelineOriginY() {
+    static int origin = 0;
+    return origin;
+}
+inline int TimelineFirstTrackY() { return 160 + TimelineOriginY(); }
 inline constexpr int kTimelineFixedTracks = 4;
-inline constexpr int kTimelineFirstAccessoryY =
-    kTimelineFirstTrackY + kTimelineFixedTracks * kTimelineTrackRowHeight;
+inline int TimelineFirstAccessoryY() {
+    return TimelineFirstTrackY() + kTimelineFixedTracks * kTimelineTrackRowHeight;
+}
 inline constexpr int kTimelinePanelLeft = 6;
-inline constexpr int kTimelinePanelTop = 145;
+inline int TimelinePanelTop() { return 145 + TimelineOriginY(); }
 
 // Zero means an empty model cell. The first key and collapsed groups have
 // distinct hit values because no individual key index identifies a group.
@@ -29,22 +36,21 @@ inline constexpr int TimelineColumnAt(int x) {
     return (x - kTimelineFirstFrameX) / kTimelineFrameColumnWidth;
 }
 
-inline constexpr int TimelineRowAt(int y) {
-    return (y - kTimelineFirstTrackY) / kTimelineTrackRowHeight;
+inline int TimelineRowAt(int y) {
+    return (y - TimelineFirstTrackY()) / kTimelineTrackRowHeight;
 }
 
 inline constexpr int TimelineColumnCount(int sidebar) {
     return (sidebar - 84) / kTimelineFrameColumnWidth;
 }
 
-inline constexpr bool OnTimelineRuler(int x, int y, int sidebar) {
+inline bool OnTimelineRuler(int x, int y, int sidebar) {
     return x > kTimelineFirstFrameX && x < sidebar - kTimelineRightInset &&
-           y >= kTimelinePanelTop && y < kTimelineFirstTrackY;
+           y >= TimelinePanelTop() && y < TimelineFirstTrackY();
 }
 
-inline constexpr bool OnSidebarGrip(int x, int y, int sidebar, int height) {
-    return x >= sidebar && x <= sidebar + 6 && y <= height - 158;
-}
+// The sidebar grip is gone in the stacked layout.
+inline constexpr bool OnSidebarGrip(int, int, int, int) { return false; }
 
 inline constexpr int kTimelineRootHit = -10;
 inline constexpr int kTimelineSelectedGroup = -1;

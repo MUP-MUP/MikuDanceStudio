@@ -10,6 +10,7 @@
 #include "../render/camera.hpp"
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
+#include "mikudancestudio/timeline_selection_grid.hpp"
 
 namespace mikudancestudio {
 namespace {
@@ -91,22 +92,25 @@ void RefreshMainWindowViewport(MMDApp* app) {
     if (renderWidth <= 0 || renderHeight <= 0)
         return;
 
-    const int availableHeight = view.bottom - 217;
-    const int sidebar = s.SidebarWidth();
-    const int availableWidth = view.right - sidebar - 9;
+    // Stacked layout: viewport occupies the full-width area above the
+    // timeline, between the 25px status bar and 32px readout bar.
+    const int originY = TimelineOriginY();
+    const int availableHeight = std::max(50, originY - 57);
+    const int availableWidth = std::max(50, view.right - 18);
     const int fittedWidth = availableHeight * renderWidth / renderHeight;
 
-    if (availableWidth >= fittedWidth) { // 0x42C8DD
-        view.top += 25;
-        view.bottom -= 192;
-        const int center = availableWidth / 2 + sidebar + 9;
+    if (availableWidth >= fittedWidth) {
+        view.top = 25;
+        view.bottom = 25 + availableHeight;
+        const int center = view.right / 2;
         view.left = center - fittedWidth / 2;
         view.right = center + fittedWidth / 2;
-    } else { // 0x42C89C
+    } else {
         const int fittedHeight = availableWidth * renderHeight / renderWidth;
-        view.left = sidebar + 9;
-        view.top = availableHeight / 2 - fittedHeight / 2 + 25;
-        view.bottom = fittedHeight / 2 + availableHeight / 2 + 25;
+        view.left = 9;
+        view.right = 9 + availableWidth;
+        view.top = 25 + (availableHeight - fittedHeight) / 2;
+        view.bottom = view.top + fittedHeight;
     }
 
     if (view.left < 0)

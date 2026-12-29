@@ -20,7 +20,7 @@ void InvalidateSelectionReadouts(MMDApp* app) {
     const HWND window = app->ViewportWindow();
     RECT client{};
     GetClientRect(window, &client);
-    const int left = app->FloatingWindow() ? 0 : app->SidebarWidth() + 9;
+    const int left = 0;
     const auto& view = app->ViewportRect();
     const RECT heading{left + 10, view.top - 22, client.right - 450, view.top - 1};
     const RECT selection{left + 68, view.bottom, left + 139, view.bottom + 30};
