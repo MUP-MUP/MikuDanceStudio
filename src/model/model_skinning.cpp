@@ -471,6 +471,8 @@ struct SkinCacheEntry {
     std::uint32_t vertexCount = 0;
     bool valid = false;
     std::vector<float> positions; // xyz per vertex, model space
+    std::vector<float> normals;   // xyz per vertex
+    std::vector<float> uvs;       // uv per vertex
 };
 
 std::unordered_map<const mdl::ModelRecord*, SkinCacheEntry>& SkinCache() {
@@ -523,6 +525,23 @@ std::uint64_t SkinStateHash(MMDApp* app, const mdl::ModelRecord& model, float ed
 }
 
 } // namespace
+
+bool SkinnedModelVertexData(const mdl::ModelRecord* model, const float*& positions,
+                            const float*& normals, const float*& uvs, std::uint32_t& count) {
+    positions = normals = uvs = nullptr;
+    count = 0;
+    if (!model)
+        return false;
+    const auto it = SkinCache().find(model);
+    if (it == SkinCache().end() || !it->second.valid || it->second.positions.empty() ||
+        it->second.normals.empty() || it->second.uvs.empty())
+        return false;
+    positions = it->second.positions.data();
+    normals = it->second.normals.data();
+    uvs = it->second.uvs.data();
+    count = it->second.vertexCount;
+    return true;
+}
 
 const float* SkinnedModelPositions(const mdl::ModelRecord* model, std::uint32_t& count) {
     count = 0;
@@ -585,10 +604,17 @@ void UpdateModelVertexBuffers(MMDApp* app, mdl::ModelRecord* model, const float 
     }
     DumpModelVertexBuffers(app, model, vertices, edgeVertices, count, format.stride);
     cache.positions.resize(static_cast<std::size_t>(count) * 3);
+    cache.normals.resize(static_cast<std::size_t>(count) * 3);
+    cache.uvs.resize(static_cast<std::size_t>(count) * 2);
     const auto* bytes = static_cast<const unsigned char*>(vertices);
-    for (UINT i = 0; i < count; ++i)
-        std::memcpy(&cache.positions[static_cast<std::size_t>(i) * 3],
-                    bytes + static_cast<std::size_t>(i) * format.stride, sizeof(float) * 3);
+    for (UINT i = 0; i < count; ++i) {
+        const auto* vertex = bytes + static_cast<std::size_t>(i) * format.stride;
+        std::memcpy(&cache.positions[static_cast<std::size_t>(i) * 3], vertex, sizeof(float) * 3);
+        std::memcpy(&cache.normals[static_cast<std::size_t>(i) * 3], vertex + sizeof(float) * 3,
+                    sizeof(float) * 3);
+        std::memcpy(&cache.uvs[static_cast<std::size_t>(i) * 2], vertex + sizeof(float) * 6,
+                    sizeof(float) * 2);
+    }
     mainBuffer->Unlock();
     edgeBuffer->Unlock();
     cache.hash = hash;
