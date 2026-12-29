@@ -123,6 +123,7 @@ add_library(mikudancestudio_core STATIC
     src/model/model_key_reduction.cpp
     src/model/bone_edit_undo.cpp
     src/model/model_frame_seek.cpp
+    src/model/bone_freeze_state.cpp
     src/model/key_registrars.cpp
     src/model/morph_apply.cpp
     src/model/model_skinning.cpp
@@ -430,7 +431,7 @@ if(BUILD_TESTING)
     add_dependencies(mmdxshow_protocol_test MMDxShow)
     add_test(NAME mmdxshow_protocol COMMAND mmdxshow_protocol_test $<TARGET_FILE:MMDxShow>)
     add_executable(model_frame_seek_test tests/model_frame_seek_test.cpp
-        src/model/model_frame_seek.cpp src/model/model_keyframe.cpp)
+        src/model/model_frame_seek.cpp src/model/model_keyframe.cpp src/model/bone_freeze_state.cpp)
     target_include_directories(model_frame_seek_test PRIVATE include)
     add_test(NAME model_frame_seek COMMAND model_frame_seek_test)
     add_executable(model_playback_physics_test tests/model_playback_physics_test.cpp)

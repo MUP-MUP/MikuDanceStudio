@@ -12,18 +12,6 @@
 #include "../app/keyframe_time.hpp"
 
 namespace mikudancestudio {
-namespace {
-bool g_boneAnimationDisabled = false;
-} // namespace
-
-bool BoneAnimationDisabled() {
-    return g_boneAnimationDisabled;
-}
-
-void SetBoneAnimationDisabled(bool disabled) {
-    g_boneAnimationDisabled = disabled;
-}
-
 int SeekModelFrame(mdl::ModelRecord& model, int frameArg, int physicsMode) {
     const auto frame = static_cast<std::uint32_t>(frameArg);
     std::uint32_t display = 0;
