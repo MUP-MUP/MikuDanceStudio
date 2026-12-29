@@ -330,6 +330,12 @@ NavVec NavPickPivot(MMDApp& app) {
     }
     if (found)
         return best;
+    // No polygon under the cursor: use the ground point under it.
+    if (std::fabs(dir.y) > 1e-8f) {
+        const float t = -origin.y / dir.y;
+        if (t > 0.0f)
+            return origin + dir * t;
+    }
     const auto* model = app.SelectedModel();
     if (model && model->boneTable) {
         const int index = model->selectedBone >= 0 ? model->selectedBone : model->centerBone;
