@@ -153,6 +153,10 @@ void UpdateModelVertexBuffers(MMDApp* app, mdl::ModelRecord* model,
 // CPU copy of the last skinned positions (xyz per vertex, model space),
 // maintained by UpdateModelVertexBuffers for viewport polygon picking.
 const float* SkinnedModelPositions(const mdl::ModelRecord* model, std::uint32_t& count);
+// CPU copies of last skinned positions/normals/UVs for Alembic export.
+bool SkinnedModelVertexData(const mdl::ModelRecord* model, const float*& positions,
+                            const float*& normals, const float*& uvs, std::uint32_t& count);
+void ExportAlembic(MMDApp* app);
 void CreateRigidBody(PhysicsScene* scene, RigidBodyCreationResult& out, int shape, float sx,
                      float sy, float sz, const float* matrix, int mode, float mass, float dampLin,
                      float dampRot, float restitution, float friction, char group,
