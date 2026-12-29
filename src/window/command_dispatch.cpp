@@ -22,7 +22,7 @@ namespace {
 
 bool DispatchCommand(MMDApp& app, std::uint16_t id) {
     const HWND window = app.MainWindow();
-    if (id >= MDS_CMD_EXIT && id <= MDS_CMD_RESET_BONE_CAMERA_ROTATION)
+    if (id >= MDS_CMD_EXIT && id <= MDS_CMD_EXPORT_ALEMBIC)
         return HandleFrameMenu(app, id) || CmdFileMenu(&app, window, id) ||
                CmdViewMenu(&app, window, id);
 
