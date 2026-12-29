@@ -269,13 +269,8 @@ void PaintViewportStatus(HDC hdc) {
     const int labelRow2Y = floating ? hideBottom + 10 : rc.bottom - 185;
     const int angleLabelX = floating ? xBase + 365 : xBase + 72;
 
-    // 49x24 playing-icon blit from the offscreen DC handle at this+0x2F4.
-    HDC compat = CreateCompatibleDC(nullptr); // 0x42C1EF
-    SelectObject(compat,
-                 reinterpret_cast<HGDIOBJ>(app->state.bmpRes119)); // this+0x2F4 (756)
-    BitBlt(hdc, blitX - 58, hideTop + 1, 49, 24, compat, 0, 0,
-           0xCC0020u); // 0x42C226 (SRCCOPY)
-    DeleteDC(compat);  // 0x42C22D
+    // Magnifier/cross icons (49x24 blit at top-right) removed per user request.
+    (void)blitX;
 
     // Play flag test, recomputed by the original in each branch
     // (this+0x330 loaded once at 0x42C233, this+0x9ED90 per branch; no side

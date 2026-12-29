@@ -98,17 +98,17 @@ bool MakeLineGeometry(MMDApp* app) { // 0x40AF40
     LineVertex* verts = nullptr;
     lineVb->Lock(0, 1440, reinterpret_cast<void**>(&verts), 0); // 0x40b00b
     // x64 0x7FF7CB42F4C8 / 0x7FF7CB42F4F4: 0xFF0000FF, not 0xFF000001.
-    constexpr std::uint32_t kAxisB = 0xFF0000FFu; // -16776961 (blue)
-    constexpr std::uint32_t kAxisR = 0xFFFF0000u; // -65536    (red)
-    constexpr std::uint32_t kAxisG = 0xFF00FF00u; // -16711936 (green)
-    constexpr std::uint32_t kGrid = 0xFFB4B4B4u;  // -4934476  (gray)
+    constexpr std::uint32_t kAxisB = 0x990000FFu; // -16776961 (blue)
+    constexpr std::uint32_t kAxisR = 0x99FF0000u; // -65536    (red)
+    constexpr std::uint32_t kAxisG = 0x0000FF00u; // Y axis hidden // -16711936 (green)
+    constexpr std::uint32_t kGrid = 0x99B4B4B4u;  // -4934476  (gray)
 
     verts[0] = {0.0f, 0.1f, 0.0f, kAxisB}; // 0x40b013..
     verts[1] = {0.0f, 0.1f, -65.0f, kAxisB};
     verts[2] = {0.0f, 0.1f, 0.0f, kAxisR};
     verts[3] = {65.0f, 0.1f, 0.0f, kAxisR};
     verts[4] = {0.0f, 0.1f, 0.0f, kAxisG};
-    verts[5] = {0.0f, 65.0f, 0.0f, kAxisG}; // x64 0x7FF7CB42F584: Y=65
+    verts[5] = {0.0f, 0.1f, 0.0f, kAxisG}; // degenerate: Y axis not drawn // x64 0x7FF7CB42F584: Y=65
     verts[6] = {0.0f, 0.1f, 0.0f, kGrid};
     verts[7] = {0.0f, 0.1f, 50.0f, kGrid};
     verts[8] = {0.0f, 0.1f, 0.0f, kGrid};
@@ -195,11 +195,17 @@ void ShowWin32ErrorMessage(MMDApp* app, const char* context,
 HRESULT DrawGridLines(MMDApp* app) { // 0x40E4E0
     IDirect3DDevice9* device = RenderDeviceOf(app);
     device->SetRenderState(D3DRS_LIGHTING /*137*/, 0);                          // 0x40e4ff
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
     device->SetTexture(0, nullptr);                                             // 0x40e51a
     device->SetFVF(0x42 /*D3DFVF_XYZ|D3DFVF_DIFFUSE*/);                         // 0x40e533
     device->SetStreamSource(0, app->GroundGridVertices() /*768*/, 0, 16);       // 0x40e557
     device->SetIndices(app->GroundGridIndices() /*772*/);                       // 0x40e575
-    return device->DrawIndexedPrimitive(D3DPT_LINELIST /*2*/, 0, 0, 90, 0, 45); // 0x40e59a
+    const HRESULT result =
+        device->DrawIndexedPrimitive(D3DPT_LINELIST /*2*/, 0, 0, 90, 0, 45); // 0x40e59a
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    return result;
 }
 
 // ===========================================================================

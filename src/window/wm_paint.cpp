@@ -60,7 +60,7 @@ void RefreshTimelineScrollbar(MMDApp* app, int clientHeight) {
         app->state.scrollNMax = app->DisplayObjectListMatchCount() - 2;
         app->state.scrollNPos = app->DisplayObjectListScrollPosition();
     }
-    const int page = (clientHeight - 303 - TimelineOriginY()) / 14 - 1;
+    const int page = (clientHeight - 303 - TimelineOriginY()) / kTimelineTrackRowHeight - 1;
     app->state.scrollNMax += page;
     app->state.scrollNPage = page;
     SetScrollInfo(GetDlgItem(app->MainWindow(), panel::kTimelineVScroll), SB_CTL,

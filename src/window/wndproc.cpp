@@ -133,6 +133,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     case WM_NOTIFY:
         return HandleNotify(hwnd, msg, wParam, lParam);
     case WM_TIMER:
+        TickAutoBackup(app);
         HandleWindowTimer(*app, hwnd, wParam);
         return 0;
     case WM_DROPFILES:

@@ -161,4 +161,18 @@ void SaveSceneFile(MMDApp& app) {
     mme::NotifyPmmSaved(&app);
 }
 
+// Auto-backup write: same PMM content as SaveSceneFile but without
+// touching the current path, modified flag, title, or beeping.
+bool SaveSceneBackup(MMDApp& app, const wchar_t* path) {
+    pmm_io::ProjectFile file(path, _O_WRONLY | _O_CREAT | _O_TRUNC);
+    if (file.Error())
+        return false;
+    const auto layoutReady = app.WindowLayoutReady();
+    app.WindowLayoutReady() = 0;
+    pmm_io::WriteSceneV2(app, file.Descriptor());
+    file.Close();
+    app.WindowLayoutReady() = layoutReady;
+    return true;
+}
+
 } // namespace mikudancestudio

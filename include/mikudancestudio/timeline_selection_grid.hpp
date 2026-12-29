@@ -7,7 +7,7 @@ namespace mikudancestudio {
 
 inline constexpr int kTimelineHitGridStride = 200;
 inline constexpr int kTimelineFrameColumnWidth = 13;
-inline constexpr int kTimelineTrackRowHeight = 14;
+inline constexpr int kTimelineTrackRowHeight = 16;
 inline constexpr int kTimelineFirstFrameX = 100;
 
 // Timeline sits below the viewport: all timeline Y coordinates are offset
