@@ -1,0 +1,458 @@
+// Alembic (.abc, Ogawa) export of deformed model meshes for Blender.
+//
+// Structure: one OXform per model containing one OPolyMesh with constant
+// topology, per-material FaceSets (material_NN), face-varying UVs and
+// vertex colors (material diffuse), vertex normals. Models only; no
+// camera or accessories. Coordinates are converted from MMD left-handed
+// Y-up to Alembic right-handed Y-up: (x, y, -z), reversed winding,
+// UV v flipped. Scale is raw MMD units times a user factor (default 1).
+// Time sampling is uniform 30 fps starting at the export start frame.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <Windows.h>
+
+#include <Alembic/Abc/All.h>
+#include <Alembic/AbcCoreOgawa/All.h>
+#include <Alembic/AbcGeom/All.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "../physics/physics_step.hpp"
+#include "../window/file_dialog.hpp"
+#include "mikudancestudio/globals.hpp"
+#include "mikudancestudio/mmd_app.hpp"
+#include "mikudancestudio/model.hpp"
+#include "mikudancestudio/ported_funcs.hpp"
+
+namespace mikudancestudio {
+namespace {
+
+using namespace Alembic::Abc;
+using namespace Alembic::AbcGeom;
+
+std::string WideToUtf8(const wchar_t* text) {
+    if (!text || !*text)
+        return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+    if (size <= 1)
+        return {};
+    std::string out(static_cast<std::size_t>(size - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), size, nullptr, nullptr);
+    return out;
+}
+
+std::string SjisToUtf8(const char* text, std::size_t capacity) {
+    wchar_t wide[128]{};
+    const int length = MultiByteToWideChar(932, 0, text, static_cast<int>(capacity), wide,
+                                           static_cast<int>(_countof(wide) - 1));
+    if (length <= 0)
+        return {};
+    wide[length] = L'\0';
+    // The fixed-size field may not be NUL terminated; cut at first NUL.
+    return WideToUtf8(wide);
+}
+
+std::string SanitizeName(std::string name, const std::string& fallback) {
+    for (char& c : name) {
+        if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' ||
+            c == '>' || c == '|' || static_cast<unsigned char>(c) < 0x20)
+            c = '_';
+    }
+    while (!name.empty() && (name.back() == ' ' || name.back() == '.'))
+        name.pop_back();
+    return name.empty() ? fallback : name;
+}
+
+std::string ModelName(const mdl::ModelRecord& model, int slot) {
+    std::string name;
+    if (model.pmxTextBuffers[0])
+        name = WideToUtf8(model.pmxTextBuffers[0]);
+    if (name.empty())
+        name = SjisToUtf8(model.name, sizeof(model.name));
+    char fallback[32];
+    std::snprintf(fallback, sizeof(fallback), "model_%02d", slot);
+    return SanitizeName(name, fallback);
+}
+
+struct ExportModel {
+    mdl::ModelRecord* model = nullptr;
+    OPolyMesh mesh;
+    OV2fGeomParam uvs;
+    ON3fGeomParam normals;
+    OC3fGeomParam colors;
+    std::vector<std::int32_t> faceCounts;
+    std::vector<std::int32_t> faceIndices;
+    std::vector<std::uint32_t> uvIndices;
+    std::vector<std::uint32_t> colorIndices;
+    std::vector<Imath::C3f> colorValues;
+};
+
+bool BuildModel(ExportModel& out, OObject parent, const TimeSamplingPtr& timeSampling, int slot,
+                std::vector<std::string>& usedNames) {
+    auto* model = out.model;
+    std::string name = ModelName(*model, slot);
+    std::string unique = name;
+    for (int suffix = 2;; ++suffix) {
+        bool taken = false;
+        for (const auto& used : usedNames)
+            taken = taken || used == unique;
+        if (!taken)
+            break;
+        unique = name + "_" + std::to_string(suffix);
+    }
+    usedNames.push_back(unique);
+
+    OXform xform(parent, unique, timeSampling);
+    out.mesh = OPolyMesh(xform, unique + "_mesh", timeSampling);
+    auto schema = out.mesh.getSchema();
+    schema.setTopologyVariance(kConstantTopology);
+    out.uvs = OV2fGeomParam(schema, "uv", true, kFacevaryingScope, 1, timeSampling);
+    out.normals = ON3fGeomParam(schema, "N", false, kVertexScope, 1, timeSampling);
+    out.colors = OC3fGeomParam(schema, "color", true, kFacevaryingScope, 1, timeSampling);
+
+    const std::uint32_t indexCount = model->indexCount;
+    out.faceCounts.assign(indexCount / 3, 3);
+    out.faceIndices.resize(indexCount);
+    out.uvIndices.resize(indexCount);
+    out.colorIndices.resize(indexCount);
+    for (std::uint32_t i = 0; i + 2 < indexCount; i += 3) {
+        // Reverse winding for the handedness conversion.
+        out.faceIndices[i] = model->indices[i];
+        out.faceIndices[i + 1] = model->indices[i + 2];
+        out.faceIndices[i + 2] = model->indices[i + 1];
+        for (int corner = 0; corner < 3; ++corner)
+            out.uvIndices[i + corner] = static_cast<std::uint32_t>(out.faceIndices[i + corner]);
+    }
+
+    // Material ranges split the index list; one FaceSet and one diffuse
+    // color per material.
+    std::uint32_t offset = 0;
+    for (std::uint32_t m = 0; m < model->materialCount; ++m) {
+        const auto& material = model->materials[m];
+        const std::uint32_t count =
+            material.faceVertexCount > 0
+                ? static_cast<std::uint32_t>(material.faceVertexCount)
+                : 0;
+        const std::uint32_t end = offset + count <= indexCount ? offset + count : indexCount;
+        out.colorValues.emplace_back(material.diffuse[0], material.diffuse[1],
+                                     material.diffuse[2]);
+        for (std::uint32_t i = offset; i < end; ++i)
+            out.colorIndices[i] = m;
+        if (end > offset) {
+            char faceSetName[32];
+            std::snprintf(faceSetName, sizeof(faceSetName), "material_%02u", m);
+            auto faceSet = schema.createFaceSet(faceSetName);
+            std::vector<std::int32_t> faces;
+            for (std::uint32_t f = offset / 3; f < end / 3; ++f)
+                faces.push_back(static_cast<std::int32_t>(f));
+            OFaceSetSchema::Sample sample(Int32ArraySample(faces.data(), faces.size()));
+            faceSet.getSchema().set(sample);
+        }
+        offset = end;
+        if (offset >= indexCount)
+            break;
+    }
+    if (out.colorValues.empty())
+        out.colorValues.emplace_back(1.0f, 1.0f, 1.0f);
+    return true;
+}
+
+bool WriteSample(MMDApp& app, ExportModel& entry, float scale) {
+    auto* model = entry.model;
+    model->loadComplete = 1; // export even if a display key hid the model
+    static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    UpdateModelVertexBuffers(&app, model, identity);
+    const float* positions = nullptr;
+    const float* normals = nullptr;
+    const float* uvs = nullptr;
+    std::uint32_t count = 0;
+    if (!SkinnedModelVertexData(model, positions, normals, uvs, count))
+        return false;
+
+    std::vector<Imath::V3f> points(count);
+    std::vector<Imath::N3f> normalValues(count);
+    std::vector<Imath::V2f> uvValues(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        points[i] = {positions[i * 3] * scale, positions[i * 3 + 1] * scale,
+                     -positions[i * 3 + 2] * scale};
+        Imath::V3f normal(normals[i * 3], normals[i * 3 + 1], -normals[i * 3 + 2]);
+        const float length = normal.length();
+        if (length > 1e-8f)
+            normal /= length;
+        normalValues[i] = Imath::N3f(normal.x, normal.y, normal.z);
+        uvValues[i] = {uvs[i * 2], 1.0f - uvs[i * 2 + 1]};
+    }
+
+    OPolyMeshSchema::Sample sample;
+    sample.setPositions(P3fArraySample(points.data(), points.size()));
+    sample.setFaceCounts(Int32ArraySample(entry.faceCounts.data(), entry.faceCounts.size()));
+    sample.setFaceIndices(Int32ArraySample(entry.faceIndices.data(), entry.faceIndices.size()));
+    entry.mesh.getSchema().set(sample);
+
+    OV2fGeomParam::Sample uvSample(V2fArraySample(uvValues.data(), uvValues.size()),
+                                   UInt32ArraySample(entry.uvIndices.data(),
+                                                     entry.uvIndices.size()),
+                                   kFacevaryingScope);
+    entry.uvs.set(uvSample);
+    ON3fGeomParam::Sample normalSample(N3fArraySample(normalValues.data(), normalValues.size()),
+                                       kVertexScope);
+    entry.normals.set(normalSample);
+    OC3fGeomParam::Sample colorSample(
+        C3fArraySample(entry.colorValues.data(), entry.colorValues.size()),
+        UInt32ArraySample(entry.colorIndices.data(), entry.colorIndices.size()),
+        kFacevaryingScope);
+    entry.colors.set(colorSample);
+    return true;
+}
+
+// --- small code-built dialog for frame range + scale -----------------------
+
+struct RangeRequest {
+    int startFrame = 0;
+    int endFrame = 300;
+    float scale = 1.0f;
+    bool accepted = false;
+};
+
+INT_PTR CALLBACK RangeDlgProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto* request = reinterpret_cast<RangeRequest*>(GetWindowLongPtrW(dialog, GWLP_USERDATA));
+    switch (message) {
+    case WM_INITDIALOG: {
+        request = reinterpret_cast<RangeRequest*>(lParam);
+        SetWindowLongPtrW(dialog, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(request));
+        SetDlgItemInt(dialog, 101, static_cast<UINT>(request->startFrame), TRUE);
+        SetDlgItemInt(dialog, 102, static_cast<UINT>(request->endFrame), TRUE);
+        wchar_t scale[32];
+        swprintf_s(scale, L"%g", static_cast<double>(request->scale));
+        SetDlgItemTextW(dialog, 103, scale);
+        return TRUE;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wParam) == IDOK && request) {
+            BOOL okStart = FALSE, okEnd = FALSE;
+            const int start = static_cast<int>(GetDlgItemInt(dialog, 101, &okStart, TRUE));
+            const int end = static_cast<int>(GetDlgItemInt(dialog, 102, &okEnd, TRUE));
+            wchar_t scale[32]{};
+            GetDlgItemTextW(dialog, 103, scale, static_cast<int>(_countof(scale)));
+            const float value = static_cast<float>(_wtof(scale));
+            if (!okStart || !okEnd || end < start || value <= 0.0f) {
+                MessageBoxW(dialog, L"Invalid range or scale.", L"Alembic export",
+                            MB_OK | MB_ICONWARNING);
+                return TRUE;
+            }
+            request->startFrame = start;
+            request->endFrame = end;
+            request->scale = value;
+            request->accepted = true;
+            EndDialog(dialog, IDOK);
+            return TRUE;
+        }
+        if (LOWORD(wParam) == IDCANCEL) {
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
+void AlignDword(std::vector<BYTE>& buffer) {
+    while (buffer.size() % sizeof(DWORD))
+        buffer.push_back(0);
+}
+
+void AppendWords(std::vector<BYTE>& buffer, const wchar_t* text) {
+    const auto* bytes = reinterpret_cast<const BYTE*>(text);
+    buffer.insert(buffer.end(), bytes, bytes + (wcslen(text) + 1) * sizeof(wchar_t));
+}
+
+void AddControl(std::vector<BYTE>& buffer, DWORD style, short x, short y, short cx, short cy,
+                WORD id, const wchar_t* className, const wchar_t* text) {
+    AlignDword(buffer);
+    DLGITEMTEMPLATE item{};
+    item.style = style | WS_CHILD | WS_VISIBLE;
+    item.x = x;
+    item.y = y;
+    item.cx = cx;
+    item.cy = cy;
+    item.id = id;
+    const auto* bytes = reinterpret_cast<const BYTE*>(&item);
+    buffer.insert(buffer.end(), bytes, bytes + sizeof(item));
+    AppendWords(buffer, className);
+    AppendWords(buffer, text);
+    WORD extra = 0;
+    const auto* extraBytes = reinterpret_cast<const BYTE*>(&extra);
+    buffer.insert(buffer.end(), extraBytes, extraBytes + sizeof(extra));
+}
+
+bool AskRange(HWND owner, RangeRequest& request) {
+    std::vector<BYTE> buffer;
+    DLGTEMPLATE dialog{};
+    dialog.style = DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    dialog.cdit = 8;
+    dialog.x = 0;
+    dialog.y = 0;
+    dialog.cx = 170;
+    dialog.cy = 92;
+    const auto* bytes = reinterpret_cast<const BYTE*>(&dialog);
+    buffer.insert(buffer.end(), bytes, bytes + sizeof(dialog));
+    WORD menu = 0, windowClass = 0;
+    for (WORD value : {menu, windowClass}) {
+        const auto* valueBytes = reinterpret_cast<const BYTE*>(&value);
+        buffer.insert(buffer.end(), valueBytes, valueBytes + sizeof(value));
+    }
+    AppendWords(buffer, L"Alembic export");
+    WORD fontSize = 9;
+    const auto* fontBytes = reinterpret_cast<const BYTE*>(&fontSize);
+    buffer.insert(buffer.end(), fontBytes, fontBytes + sizeof(fontSize));
+    AppendWords(buffer, L"MS Shell Dlg");
+
+    AddControl(buffer, SS_LEFT, 10, 10, 60, 12, 0xFFFF, L"STATIC", L"Start frame");
+    AddControl(buffer, WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL, 80, 8, 70, 14, 101, L"EDIT", L"");
+    AddControl(buffer, SS_LEFT, 10, 30, 60, 12, 0xFFFF, L"STATIC", L"End frame");
+    AddControl(buffer, WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL, 80, 28, 70, 14, 102, L"EDIT", L"");
+    AddControl(buffer, SS_LEFT, 10, 50, 60, 12, 0xFFFF, L"STATIC", L"Scale");
+    AddControl(buffer, WS_BORDER | ES_AUTOHSCROLL, 80, 48, 70, 14, 103, L"EDIT", L"");
+    AddControl(buffer, BS_DEFPUSHBUTTON, 40, 70, 50, 14, IDOK, L"BUTTON", L"Export");
+    AddControl(buffer, BS_PUSHBUTTON, 100, 70, 50, 14, IDCANCEL, L"BUTTON", L"Cancel");
+
+    const INT_PTR result = DialogBoxIndirectParamW(
+        GetModuleHandleW(nullptr), reinterpret_cast<DLGTEMPLATE*>(buffer.data()), owner,
+        RangeDlgProc, reinterpret_cast<LPARAM>(&request));
+    return result == IDOK && request.accepted;
+}
+
+bool CancelRequested() {
+    MSG message;
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        if (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE)
+            return true;
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return false;
+}
+
+} // namespace
+
+void ExportAlembic(MMDApp* app) {
+    if (!app)
+        return;
+    HWND owner = static_cast<HWND>(app->Hwnd());
+
+    std::vector<mdl::ModelRecord*> models;
+    for (int slot = 0; slot < kModelSlotCount; ++slot) {
+        auto* model = app->ModelSlot(slot);
+        if (model && model->vertexCount > 0 && model->indexCount >= 3 && model->indices)
+            models.push_back(model);
+    }
+    if (models.empty()) {
+        MessageBoxW(owner, L"No model to export.", L"Alembic export", MB_OK | MB_ICONWARNING);
+        return;
+    }
+
+    RangeRequest request;
+    request.startFrame = 0;
+    request.endFrame = app->CurrentFrame() > 0 ? app->CurrentFrame() : 300;
+    if (!AskRange(owner, request))
+        return;
+
+    files::Path path{};
+    if (!files::ChooseOutput(*app, files::Output::Alembic, path))
+        return;
+    const std::string utf8Path = WideToUtf8(path);
+    if (utf8Path.empty())
+        return;
+
+    const int savedFrame = app->CurrentFrame();
+    const float savedCursor = app->PlaybackCursorSeconds();
+    const std::uint8_t savedPlayback = app->PlaybackActive();
+    const std::uint8_t savedMessageSeen = app->state.messageSeen;
+    std::vector<unsigned char> savedLoadComplete;
+    for (auto* model : models)
+        savedLoadComplete.push_back(model->loadComplete);
+
+    bool ok = true;
+    bool cancelled = false;
+    try {
+        OArchive archive(Alembic::AbcCoreOgawa::WriteArchive(), utf8Path);
+        archive.setCompressionHint(9);
+        auto timeSampling = std::make_shared<TimeSampling>(
+            1.0 / 30.0, static_cast<double>(request.startFrame) / 30.0);
+
+        std::vector<ExportModel> entries(models.size());
+        std::vector<std::string> usedNames;
+        for (std::size_t i = 0; i < models.size(); ++i) {
+            entries[i].model = models[i];
+            BuildModel(entries[i], archive.getTop(), timeSampling, static_cast<int>(i), usedNames);
+        }
+
+        const int mode = app->PlaybackPhysicsMode();
+        app->PlaybackActive() = 1;
+        app->state.messageSeen = 2;
+
+        // Seek to the start frame and settle physics there, then advance
+        // sequentially like AVI recording so physics history is preserved.
+        app->CurrentFrame() = request.startFrame;
+        RefreshAfterFrameApply(app);
+        app->PlaybackCursorSeconds() = static_cast<float>(request.startFrame) / 30.0f;
+        PlaybackPoseAdvance(app, 0);
+        app->PhysicsResetPending() = 1;
+        g_CatchupDtBudget = kPhysicsStep;
+        PhysicsFrame(app, 0);
+
+        for (int frame = request.startFrame; frame <= request.endFrame; ++frame) {
+            if (frame > request.startFrame) {
+                const float target = static_cast<float>(frame) / 30.0f;
+                float& cursor = app->PlaybackCursorSeconds();
+                if (mode >= 1 && app->Physics() && app->Physics()->world) {
+                    cursor += kPhysicsStep;
+                    while (cursor < target) {
+                        PlaybackPoseAdvance(app, 1);
+                        EvaluateModelPoses(*app, false, mode);
+                        SyncKinematicBodies(*app);
+                        StepPhysicsWorld(*app->Physics()->world);
+                        cursor += kPhysicsStep;
+                    }
+                }
+                cursor = target;
+                PlaybackPoseAdvance(app, 0);
+                g_CatchupDtBudget = kPhysicsStep;
+                PhysicsFrame(app, 0);
+            }
+            for (auto& entry : entries)
+                ok = WriteSample(*app, entry, request.scale) && ok;
+            if ((frame & 7) == 0 && CancelRequested()) {
+                cancelled = true;
+                break;
+            }
+        }
+    } catch (const std::exception& error) {
+        ok = false;
+        MessageBoxA(owner, error.what(), "Alembic export failed", MB_OK | MB_ICONERROR);
+    }
+
+    // Restore the editing session; physics state cannot be restored, so
+    // request a settle at the original frame.
+    app->PlaybackActive() = savedPlayback;
+    app->state.messageSeen = savedMessageSeen;
+    app->CurrentFrame() = savedFrame;
+    RefreshAfterFrameApply(app);
+    app->PlaybackCursorSeconds() = savedCursor;
+    app->PhysicsResetPending() = 1;
+    for (std::size_t i = 0; i < models.size(); ++i)
+        models[i]->loadComplete = savedLoadComplete[i];
+
+    if (!cancelled && ok)
+        MessageBoxW(owner, L"Alembic export finished.", L"Alembic export", MB_OK);
+    else if (cancelled)
+        MessageBoxW(owner, L"Alembic export cancelled (partial file kept).", L"Alembic export",
+                    MB_OK | MB_ICONWARNING);
+}
+
+} // namespace mikudancestudio
