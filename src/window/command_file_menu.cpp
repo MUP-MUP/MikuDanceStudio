@@ -993,6 +993,11 @@ bool CmdFileMenu(MMDApp* app, HWND hwnd, std::uint16_t id) {
         files::OpenRecentProject(*app, id - MDS_CMD_RECENT_PROJECT_FIRST);
         return true;
     }
+    if (id >= MDS_CMD_RECENT_MODEL_FIRST && id <= MDS_CMD_RECENT_MODEL_LAST) {
+        app->state.enterKeyState = 1;
+        files::OpenRecentModel(*app, id - MDS_CMD_RECENT_MODEL_FIRST);
+        return true;
+    }
     const auto instance = static_cast<HINSTANCE>(app->HInstance());
     const bool english = app->EnglishUI() != 0;
     switch (id) {

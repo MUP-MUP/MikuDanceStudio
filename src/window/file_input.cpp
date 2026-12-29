@@ -85,6 +85,7 @@ void Load(MMDApp& app, Type type, const wchar_t* path, Source source,
         return;
     case Type::Model:
         LoadModelFile(&app, path);
+        AddRecentModel(app, path);
         return;
     case Type::Accessory:
         LoadAccessoryFile(path);

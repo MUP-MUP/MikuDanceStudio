@@ -163,7 +163,6 @@ constexpr std::size_t kRecentLimit = 10;
 std::vector<std::wstring> g_recentProjects;
 bool g_recentLoaded = false;
 HMENU g_recentMenu = nullptr;
-bool g_recentSeparatorAdded = false;
 
 std::wstring RecentFilePath(MMDApp& app) {
     return std::wstring(app.ExeDir()) + L"Data\\recent_pmm.txt";
@@ -245,11 +244,16 @@ void RefreshRecentMenu(MMDApp& app) {
                         MDS_CMD_RECENT_PROJECT_FIRST + static_cast<UINT>(i), label.c_str());
         }
     }
-    if (!g_recentSeparatorAdded) {
-        AppendMenuW(fileMenu, MF_SEPARATOR, 0, nullptr);
-        g_recentSeparatorAdded = true;
+    // Insert right after 開く (205); the reorganised menu keeps it there.
+    int insertPos = GetMenuItemCount(fileMenu);
+    for (int i = 0; i < GetMenuItemCount(fileMenu); ++i) {
+        if (GetMenuItemID(fileMenu, i) == 205) {
+            insertPos = i + 1;
+            break;
+        }
     }
-    AppendMenuW(fileMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_recentMenu),
+    InsertMenuW(fileMenu, static_cast<UINT>(insertPos), MF_BYPOSITION | MF_POPUP,
+                reinterpret_cast<UINT_PTR>(g_recentMenu),
                 app.EnglishUI() ? L"Recent projects" : L"\u6700\u8fd1\u4f7f\u3063\u305f\u30d7\u30ed\u30b8\u30a7\u30af\u30c8");
     DrawMenuBar(app.MainWindow());
 }
@@ -289,5 +293,147 @@ void OpenRecentProject(MMDApp& app, int index) {
     }
     if (ConfirmOpenProject(app, true))
         OpenProjectPath(app, path.c_str());
+}
+// --- recent models (Data\recent_models.txt, UTF-8, newest first) ---------
+namespace {
+std::vector<std::wstring> g_recentModels;
+bool g_recentModelsLoaded = false;
+HMENU g_recentModelsMenu = nullptr;
+
+std::wstring RecentModelsFilePath(MMDApp& app) {
+    return std::wstring(app.ExeDir()) + L"Data\\recent_models.txt";
+}
+
+void LoadRecentModels(MMDApp& app) {
+    if (g_recentModelsLoaded)
+        return;
+    g_recentModelsLoaded = true;
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, RecentModelsFilePath(app).c_str(), L"rb") != 0 || !stream)
+        return;
+    char line[1024];
+    while (std::fgets(line, sizeof(line), stream) && g_recentModels.size() < kRecentLimit) {
+        std::string utf8(line);
+        while (!utf8.empty() && (utf8.back() == '\n' || utf8.back() == '\r'))
+            utf8.pop_back();
+        if (utf8.empty())
+            continue;
+        const int size = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+        if (size <= 1)
+            continue;
+        std::wstring wide(static_cast<std::size_t>(size - 1), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, wide.data(), size);
+        g_recentModels.push_back(wide);
+    }
+    std::fclose(stream);
+}
+
+void SaveRecentModels(MMDApp& app) {
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, RecentModelsFilePath(app).c_str(), L"wb") != 0 || !stream)
+        return;
+    for (const auto& path : g_recentModels) {
+        const int size = WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, nullptr, 0, nullptr,
+                                             nullptr);
+        if (size <= 1)
+            continue;
+        std::string utf8(static_cast<std::size_t>(size - 1), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, utf8.data(), size, nullptr, nullptr);
+        std::fwrite(utf8.data(), 1, utf8.size(), stream);
+        std::fputc('\n', stream);
+    }
+    std::fclose(stream);
+}
+
+std::wstring RecentLabel(const std::wstring& path) {
+    const std::size_t slash = path.find_last_of(L"\\/");
+    std::wstring label = slash == std::wstring::npos ? path : path.substr(slash + 1);
+    for (std::size_t pos = 0; (pos = label.find(L'&', pos)) != std::wstring::npos; pos += 2)
+        label.insert(pos, 1, L'&');
+    return label;
+}
+} // namespace
+
+void RefreshRecentModelsMenu(MMDApp& app) {
+    LoadRecentModels(app);
+    HMENU menu = GetMenu(app.MainWindow());
+    if (!menu)
+        return;
+    HMENU fileMenu = GetSubMenu(menu, 0);
+    if (!fileMenu)
+        return;
+    if (g_recentModelsMenu) {
+        for (int i = GetMenuItemCount(fileMenu) - 1; i >= 0; --i) {
+            if (GetSubMenu(fileMenu, i) == g_recentModelsMenu)
+                RemoveMenu(fileMenu, static_cast<UINT>(i), MF_BYPOSITION);
+        }
+        DestroyMenu(g_recentModelsMenu);
+        g_recentModelsMenu = nullptr;
+    }
+    g_recentModelsMenu = CreatePopupMenu();
+    if (g_recentModels.empty()) {
+        AppendMenuW(g_recentModelsMenu, MF_STRING | MF_GRAYED, 0,
+                    app.EnglishUI() ? L"(none)" : L"(\u306a\u3057)");
+    } else {
+        for (std::size_t i = 0; i < g_recentModels.size() && i < kRecentLimit; ++i) {
+            const bool exists =
+                GetFileAttributesW(g_recentModels[i].c_str()) != INVALID_FILE_ATTRIBUTES;
+            AppendMenuW(g_recentModelsMenu, MF_STRING | (exists ? 0 : MF_GRAYED),
+                        MDS_CMD_RECENT_MODEL_FIRST + static_cast<UINT>(i),
+                        RecentLabel(g_recentModels[i]).c_str());
+        }
+    }
+    // Insert after 最近使ったプロジェクト, else after 開く (205).
+    int insertPos = GetMenuItemCount(fileMenu);
+    for (int i = 0; i < GetMenuItemCount(fileMenu); ++i) {
+        if (g_recentMenu && GetSubMenu(fileMenu, i) == g_recentMenu) {
+            insertPos = i + 1;
+            break;
+        }
+        if (GetMenuItemID(fileMenu, i) == 205)
+            insertPos = i + 1;
+    }
+    InsertMenuW(fileMenu, static_cast<UINT>(insertPos), MF_BYPOSITION | MF_POPUP,
+                reinterpret_cast<UINT_PTR>(g_recentModelsMenu),
+                app.EnglishUI() ? L"Recent models"
+                                : L"\u6700\u8fd1\u8aad\u307f\u8fbc\u3093\u3060\u30e2\u30c7\u30eb");
+    DrawMenuBar(app.MainWindow());
+}
+
+void AddRecentModel(MMDApp& app, const wchar_t* path) {
+    if (!path || !*path)
+        return;
+    LoadRecentModels(app);
+    g_recentModels.erase(
+        std::remove_if(g_recentModels.begin(), g_recentModels.end(),
+                       [&](const std::wstring& item) { return _wcsicmp(item.c_str(), path) == 0; }),
+        g_recentModels.end());
+    g_recentModels.insert(g_recentModels.begin(), std::wstring(path));
+    if (g_recentModels.size() > kRecentLimit)
+        g_recentModels.resize(kRecentLimit);
+    SaveRecentModels(app);
+    RefreshRecentModelsMenu(app);
+}
+
+void OpenRecentModel(MMDApp& app, int index) {
+    LoadRecentModels(app);
+    if (index < 0 || static_cast<std::size_t>(index) >= g_recentModels.size())
+        return;
+    const std::wstring path = g_recentModels[static_cast<std::size_t>(index)];
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        g_recentModels.erase(g_recentModels.begin() + index);
+        SaveRecentModels(app);
+        RefreshRecentModelsMenu(app);
+        if (app.EnglishUI())
+            MessageBoxA(app.MainWindow(), "The file no longer exists.", "recent models",
+                        MB_OK | MB_TOPMOST);
+        else
+            JapaneseMessage(app, L"\u30d5\u30a1\u30a4\u30eb\u304c\u898b\u3064\u304b\u308a\u307e\u305b\u3093\u3002",
+                            L"\u6700\u8fd1\u8aad\u307f\u8fbc\u3093\u3060\u30e2\u30c7\u30eb",
+                            MB_OK | MB_TOPMOST);
+        return;
+    }
+    LoadModelFile(&app, path.c_str());
+    AddRecentModel(app, path.c_str());
 }
 } // namespace mikudancestudio::files

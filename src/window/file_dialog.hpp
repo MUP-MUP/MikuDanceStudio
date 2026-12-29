@@ -59,5 +59,8 @@ void OpenProjectPath(MMDApp& app, const wchar_t* path);
 void AddRecentProject(MMDApp& app, const wchar_t* path);
 void RefreshRecentMenu(MMDApp& app);
 void OpenRecentProject(MMDApp& app, int index);
+void AddRecentModel(MMDApp& app, const wchar_t* path);
+void RefreshRecentModelsMenu(MMDApp& app);
+void OpenRecentModel(MMDApp& app, int index);
 } // namespace files
 } // namespace mikudancestudio

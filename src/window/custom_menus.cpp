@@ -1,10 +1,11 @@
-// Custom top-level menus appended after the original menu bar:
-//   Alembic書き出し | スクリプト | オプション (rightmost)
-// オプション > 旧メニュー holds a deep copy of every pre-existing
-// top-level menu (same command IDs), so the original commands stay
-// reachable while the menu layout is reorganised. Also hosts the
-// viewport background colour choice, recent Lua scripts, and the
-// dark-button subclass painter.
+// Reorganised menu bar (user mockup, 2026-12-29):
+//   ファイル | 編集 | 表示 | 物理演算 || Alembic | スクリプト | オプション
+// (Alembic onward right-justified). Items are harvested from the original
+// menus by command ID so JP/EN labels and check states carry over.
+// オプション > 旧メニュー holds a deep copy of every original top-level
+// menu, so removed items stay reachable. Also hosts the viewport
+// background colour choice, recent Lua scripts, and the dark-button
+// subclass painter.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
@@ -12,10 +13,12 @@
 #include <commctrl.h>
 
 #include <algorithm>
+#include <map>
 #include <cstdio>
 #include <string>
 #include <vector>
 
+#include "file_dialog.hpp"
 #include "mikudancestudio/menu_commands.h"
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
@@ -197,31 +200,109 @@ HMENU CopyMenuTree(HMENU source) {
     return copy;
 }
 
-// CheckMenuItem(MF_BYCOMMAND) only updates the first match (the original),
-// so mirror check/gray states into the copies whenever a popup opens.
-void SyncMenuTree(HMENU original, HMENU copy) {
-    const int count = GetMenuItemCount(original);
-    if (count != GetMenuItemCount(copy))
-        return;
+// CheckMenuItem(MF_BYCOMMAND) updates the first match in the bar (the
+// reorganised menus), so mirror those states into the 旧メニュー copies
+// by command ID whenever a popup opens. Items that only exist in the
+// copies are updated directly by CheckMenuItem and left alone here.
+void CollectMenuStates(HMENU menu, std::map<UINT, UINT>& states, HMENU skipSubtree) {
+    const int count = GetMenuItemCount(menu);
     for (int i = 0; i < count; ++i) {
-        MENUITEMINFOW origInfo{};
-        origInfo.cbSize = sizeof(origInfo);
-        origInfo.fMask = MIIM_STATE | MIIM_SUBMENU;
-        if (!GetMenuItemInfoW(original, static_cast<UINT>(i), TRUE, &origInfo))
+        MENUITEMINFOW info{};
+        info.cbSize = sizeof(info);
+        info.fMask = MIIM_STATE | MIIM_ID | MIIM_SUBMENU;
+        if (!GetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &info))
             continue;
-        MENUITEMINFOW copyInfo{};
-        copyInfo.cbSize = sizeof(copyInfo);
-        copyInfo.fMask = MIIM_STATE;
-        copyInfo.fState = origInfo.fState;
-        SetMenuItemInfoW(copy, static_cast<UINT>(i), TRUE, &copyInfo);
-        if (origInfo.hSubMenu) {
-            MENUITEMINFOW copySub{};
-            copySub.cbSize = sizeof(copySub);
-            copySub.fMask = MIIM_SUBMENU;
-            if (GetMenuItemInfoW(copy, static_cast<UINT>(i), TRUE, &copySub) && copySub.hSubMenu)
-                SyncMenuTree(origInfo.hSubMenu, copySub.hSubMenu);
+        if (info.hSubMenu) {
+            if (info.hSubMenu != skipSubtree)
+                CollectMenuStates(info.hSubMenu, states, skipSubtree);
+        } else if (info.wID != 0 && states.find(info.wID) == states.end()) {
+            states[info.wID] = info.fState;
         }
     }
+}
+
+void ApplyMenuStates(HMENU menu, const std::map<UINT, UINT>& states) {
+    const int count = GetMenuItemCount(menu);
+    for (int i = 0; i < count; ++i) {
+        MENUITEMINFOW info{};
+        info.cbSize = sizeof(info);
+        info.fMask = MIIM_ID | MIIM_SUBMENU;
+        if (!GetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &info))
+            continue;
+        if (info.hSubMenu) {
+            ApplyMenuStates(info.hSubMenu, states);
+        } else {
+            const auto found = states.find(info.wID);
+            if (found != states.end()) {
+                MENUITEMINFOW state{};
+                state.cbSize = sizeof(state);
+                state.fMask = MIIM_STATE;
+                state.fState = found->second;
+                SetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &state);
+            }
+        }
+    }
+}
+
+struct HarvestedItem {
+    std::wstring label;
+    UINT state = 0;
+};
+
+void HarvestMenuItems(HMENU menu, std::map<UINT, HarvestedItem>& items) {
+    const int count = GetMenuItemCount(menu);
+    for (int i = 0; i < count; ++i) {
+        MENUITEMINFOW info{};
+        info.cbSize = sizeof(info);
+        info.fMask = MIIM_STATE | MIIM_ID | MIIM_SUBMENU | MIIM_FTYPE;
+        if (!GetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &info))
+            continue;
+        if (info.hSubMenu) {
+            HarvestMenuItems(info.hSubMenu, items);
+        } else if (info.wID != 0 && !(info.fType & MFT_SEPARATOR) &&
+                   items.find(info.wID) == items.end()) {
+            wchar_t text[256] = {};
+            GetMenuStringW(menu, static_cast<UINT>(i), text,
+                           static_cast<int>(_countof(text)), MF_BYPOSITION);
+            items[info.wID] = HarvestedItem{text, info.fState};
+        }
+    }
+}
+
+// Build a popup from command IDs (-1 = separator), reusing harvested
+// labels/states so English mode and check marks survive the move.
+HMENU BuildMenuFromIds(const std::map<UINT, HarvestedItem>& items, const int* ids,
+                       std::size_t count) {
+    HMENU menu = CreatePopupMenu();
+    for (std::size_t i = 0; i < count; ++i) {
+        if (ids[i] < 0) {
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+            continue;
+        }
+        const auto found = items.find(static_cast<UINT>(ids[i]));
+        if (found == items.end())
+            continue;
+        UINT flags = MF_STRING;
+        if (found->second.state & MF_GRAYED)
+            flags |= MF_GRAYED;
+        if (found->second.state & MF_CHECKED)
+            flags |= MF_CHECKED;
+        AppendMenuW(menu, flags, static_cast<UINT>(ids[i]), found->second.label.c_str());
+    }
+    return menu;
+}
+
+bool IsDynamicRecentSubmenu(HMENU submenu, const wchar_t* label) {
+    if (label && (wcsstr(label, L"最近") || wcsstr(label, L"Recent")))
+        return true;
+    const int count = GetMenuItemCount(submenu);
+    for (int i = 0; i < count; ++i) {
+        const UINT id = GetMenuItemID(submenu, i);
+        if ((id >= MDS_CMD_RECENT_PROJECT_FIRST && id <= MDS_CMD_RECENT_PROJECT_LAST) ||
+            (id >= MDS_CMD_RECENT_MODEL_FIRST && id <= MDS_CMD_RECENT_MODEL_LAST))
+            return true;
+    }
+    return false;
 }
 
 // ---- dark buttons (subclass painter; styles/behaviour unchanged) ----
@@ -357,14 +438,10 @@ std::uint32_t ViewportClearColor(MMDApp* app) {
 
 void SyncCustomMenuChecks(MMDApp* app) {
     if (g_oldMenuCopy) {
-        const int count = GetMenuItemCount(g_oldMenuCopy);
-        for (int i = 0; i < count && i < static_cast<int>(g_originalSubmenus.size()); ++i) {
-            MENUITEMINFOW copyInfo{};
-            copyInfo.cbSize = sizeof(copyInfo);
-            copyInfo.fMask = MIIM_SUBMENU;
-            if (GetMenuItemInfoW(g_oldMenuCopy, static_cast<UINT>(i), TRUE, &copyInfo) &&
-                copyInfo.hSubMenu && g_originalSubmenus[static_cast<std::size_t>(i)])
-                SyncMenuTree(g_originalSubmenus[static_cast<std::size_t>(i)], copyInfo.hSubMenu);
+        if (HMENU menu = GetMenu(app->MainWindow())) {
+            std::map<UINT, UINT> states;
+            CollectMenuStates(menu, states, g_oldMenuCopy);
+            ApplyMenuStates(g_oldMenuCopy, states);
         }
     }
     if (g_optionsMenu) {
@@ -381,16 +458,47 @@ void SetupCustomMenus(MMDApp* app) {
         return;
     const bool english = app->EnglishUI() != 0;
 
-    // Snapshot the pre-existing top-level menus before appending ours.
+    // Detach the dynamic recent submenus from the original file menu so
+    // the 旧メニュー snapshot stays the plain original structure; they
+    // are re-inserted into the reorganised file menu below.
+    if (HMENU fileMenu = GetSubMenu(menu, 0)) {
+        for (int i = GetMenuItemCount(fileMenu) - 1; i >= 0; --i) {
+            HMENU submenu = GetSubMenu(fileMenu, i);
+            if (!submenu)
+                continue;
+            wchar_t text[128] = {};
+            GetMenuStringW(fileMenu, static_cast<UINT>(i), text,
+                           static_cast<int>(_countof(text)), MF_BYPOSITION);
+            if (IsDynamicRecentSubmenu(submenu, text))
+                RemoveMenu(fileMenu, static_cast<UINT>(i), MF_BYPOSITION);
+        }
+        // Drop a trailing separator left by the old recent-projects slot.
+        const int count = GetMenuItemCount(fileMenu);
+        if (count > 0) {
+            MENUITEMINFOW info{};
+            info.cbSize = sizeof(info);
+            info.fMask = MIIM_FTYPE;
+            if (GetMenuItemInfoW(fileMenu, static_cast<UINT>(count - 1), TRUE, &info) &&
+                (info.fType & MFT_SEPARATOR))
+                RemoveMenu(fileMenu, static_cast<UINT>(count - 1), MF_BYPOSITION);
+        }
+    }
+
+    // Snapshot the original top-level menus for オプション > 旧メニュー,
+    // and harvest every item by command ID for the reorganised menus.
     g_oldMenuCopy = CreatePopupMenu();
+    std::map<UINT, HarvestedItem> items;
+    std::vector<std::wstring> topLabels;
     const int topCount = GetMenuItemCount(menu);
     for (int i = 0; i < topCount; ++i) {
         HMENU submenu = GetSubMenu(menu, i);
         wchar_t text[128] = {};
         GetMenuStringW(menu, static_cast<UINT>(i), text, static_cast<int>(_countof(text)),
                        MF_BYPOSITION);
+        topLabels.emplace_back(text);
         g_originalSubmenus.push_back(submenu);
         if (submenu) {
+            HarvestMenuItems(submenu, items);
             AppendMenuW(g_oldMenuCopy, MF_POPUP,
                         reinterpret_cast<UINT_PTR>(CopyMenuTree(submenu)), text);
         } else {
@@ -401,10 +509,44 @@ void SetupCustomMenus(MMDApp* app) {
             AppendMenuW(g_oldMenuCopy, MF_STRING | (info.fState & MF_GRAYED), info.wID, text);
         }
     }
+    const auto topLabel = [&](std::size_t index, const wchar_t* fallback) {
+        return index < topLabels.size() && !topLabels[index].empty() ? topLabels[index].c_str()
+                                                                      : fallback;
+    };
+
+    // Reorganised menus (target structure from the user's mockup).
+    static constexpr int kFileIds[] = {204, 205, 207, 208, -1, 223, -1, 209,
+                                       210, -1, 206, -1, 200};
+    static constexpr int kEditIds[] = {300, 302, -1, 222, -1, 237, 238, 239, 240, 241, -1,
+                                       242, -1, 217, 220, 218, -1, 250, -1, 255, 256, 257,
+                                       258, -1, 251, 252, -1, 229, 230};
+    static constexpr int kViewIds[] = {212, -1, 280, 211, 215, 221, 287, 290, -1, 234, 235, 236};
+    static constexpr int kPhysicsIds[] = {269, 265, 270, 272, -1, 271, -1, 264, -1, 266,
+                                          268, -1, 285, -1, 273, 274, 275};
+    HMENU newFile = BuildMenuFromIds(items, kFileIds, _countof(kFileIds));
+    HMENU newEdit = BuildMenuFromIds(items, kEditIds, _countof(kEditIds));
+    HMENU newView = BuildMenuFromIds(items, kViewIds, _countof(kViewIds));
+    HMENU newPhysics = BuildMenuFromIds(items, kPhysicsIds, _countof(kPhysicsIds));
 
     g_scriptMenu = CreatePopupMenu();
     g_optionsMenu = CreatePopupMenu();
-
+    // オプション: バージョン情報 (201), ビュー背景色, sep, 旧メニュー.
+    {
+        static constexpr int kOptionsIds[] = {201};
+        HMENU head = BuildMenuFromIds(items, kOptionsIds, _countof(kOptionsIds));
+        while (GetMenuItemCount(head) > 0) {
+            MENUITEMINFOW info{};
+            info.cbSize = sizeof(info);
+            info.fMask = MIIM_STATE | MIIM_ID | MIIM_FTYPE;
+            GetMenuItemInfoW(head, 0, TRUE, &info);
+            wchar_t text[256] = {};
+            GetMenuStringW(head, 0, text, static_cast<int>(_countof(text)), MF_BYPOSITION);
+            AppendMenuW(g_optionsMenu, MF_STRING | (info.fState & (MF_GRAYED | MF_CHECKED)),
+                        info.wID, text);
+            RemoveMenu(head, 0, MF_BYPOSITION);
+        }
+        DestroyMenu(head);
+    }
     HMENU bgMenu = CreatePopupMenu();
     AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_WHITE, english ? L"White" : L"白");
     AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_GRAY, english ? L"Gray" : L"グレー");
@@ -416,14 +558,27 @@ void SetupCustomMenus(MMDApp* app) {
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_oldMenuCopy),
                 english ? L"Legacy menu" : L"旧メニュー");
 
-    AppendMenuW(menu, MF_STRING, MDS_CMD_EXPORT_ALEMBIC,
-                english ? L"Export Alembic" : L"Alembic書き出し");
+    // Replace the whole bar. Original submenus stay alive (detached) in
+    // g_originalSubmenus; their copies live under 旧メニュー.
+    while (GetMenuItemCount(menu) > 0)
+        RemoveMenu(menu, 0, MF_BYPOSITION);
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(newFile),
+                topLabel(0, english ? L"File(&F)" : L"ファイル(&F)"));
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(newEdit),
+                topLabel(1, english ? L"Edit(&D)" : L"編集(&D)"));
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(newView),
+                topLabel(2, english ? L"View(&V)" : L"表示(&V)"));
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(newPhysics),
+                topLabel(5, english ? L"Physics(&P)" : L"物理演算(&P)"));
+    AppendMenuW(menu, MF_STRING | MF_RIGHTJUSTIFY, MDS_CMD_EXPORT_ALEMBIC, L"Alembic");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_scriptMenu),
                 english ? L"Script" : L"スクリプト");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_optionsMenu),
                 english ? L"Options" : L"オプション");
 
     RefreshScriptMenu(*app);
+    files::RefreshRecentMenu(*app);
+    files::RefreshRecentModelsMenu(*app);
     SyncCustomMenuChecks(app);
     DrawMenuBar(window);
 
