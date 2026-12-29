@@ -150,6 +150,9 @@ void SetPhysicsMode(mdl::ModelRecord* model, int afterPhysics, mdl::ModelRecord*
 void ModelApplyMorphs(mdl::ModelRecord* model); // VA 0x004970B0
 void UpdateModelVertexBuffers(MMDApp* app, mdl::ModelRecord* model,
                               const float frameWorld[16]); // VA 0x004B0C50
+// CPU copy of the last skinned positions (xyz per vertex, model space),
+// maintained by UpdateModelVertexBuffers for viewport polygon picking.
+const float* SkinnedModelPositions(const mdl::ModelRecord* model, std::uint32_t& count);
 void CreateRigidBody(PhysicsScene* scene, RigidBodyCreationResult& out, int shape, float sx,
                      float sy, float sz, const float* matrix, int mode, float mass, float dampLin,
                      float dampRot, float restitution, float friction, char group,

@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <unordered_map>
+#include <vector>
 
 #include "mikudancestudio/d3dx_api.hpp"
 #include "mikudancestudio/mmd_app.hpp"
@@ -383,7 +385,7 @@ void SkinPmd(const mdl::ModelRecord* model, float edgeDistance, mdl::EdgeVertex*
     if (vertices == nullptr || bones == nullptr)
         return;
 
-#pragma omp parallel for
+#pragma omp parallel for if(model->vertexCount > 8192)
     for (int i = 0; i < static_cast<int>(model->vertexCount); ++i) {
         const mdl::PmdVertex& src = vertices[i];
         mdl::SkinnedVertexBase& main = mainVertices[i];
@@ -414,7 +416,7 @@ void SkinPmx(const mdl::ModelRecord* model, float edgeDistance, bool opaqueEdge,
     // init/end): the per-vertex loop is the original's default-schedule
     // parallel region. MSVC /openmp (OpenMP 2.0) only accepts signed loop
     // indexes, so this is one signed index where the port kept unsigned.
-#pragma omp parallel for
+#pragma omp parallel for if(vertexCount > 8192)
     for (int i = 0; i < static_cast<int>(vertexCount); ++i) {
         const mdl::PmxVertex& source = vertices[i];
         mdl::SkinnedVertex<AdditionalUvCount>& main = mainVertices[i];
@@ -453,18 +455,90 @@ void SkinPmx(const mdl::ModelRecord* model, float edgeDistance, bool opaqueEdge,
     }
 }
 
+
+// Idle-CPU guard: the editor redraws continuously, and re-entering the
+// OpenMP skinning region every frame keeps its worker threads spin-waiting
+// even for a trivial model. When nothing that affects the skinned result
+// changed since the last update, the vertex buffers already hold the right
+// data, so skip morph application, buffer locking and skinning entirely.
+// The cache lives outside ModelRecord, whose layout is ABI-fixed. It also
+// keeps a CPU copy of the skinned positions for viewport polygon picking.
+struct SkinCacheEntry {
+    std::uint64_t hash = 0;
+    const void* mainBuffer = nullptr;
+    const void* edgeBuffer = nullptr;
+    std::uint32_t vertexCount = 0;
+    bool valid = false;
+    std::vector<float> positions; // xyz per vertex, model space
+};
+
+std::unordered_map<const mdl::ModelRecord*, SkinCacheEntry>& SkinCache() {
+    static std::unordered_map<const mdl::ModelRecord*, SkinCacheEntry> cache;
+    return cache;
+}
+
+std::uint64_t HashBytes(std::uint64_t hash, const void* data, std::size_t size) {
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    for (std::size_t i = 0; i < size; ++i) {
+        hash ^= bytes[i];
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+template <typename T>
+std::uint64_t HashValue(std::uint64_t hash, const T& value) {
+    return HashBytes(hash, &value, sizeof(value));
+}
+
+std::uint64_t SkinStateHash(MMDApp* app, const mdl::ModelRecord& model, float edgeDistance,
+                            unsigned additionalUvs) {
+    std::uint64_t hash = 1469598103934665603ull;
+    hash = HashValue(hash, model.vertexCount);
+    hash = HashValue(hash, model.boneCount);
+    hash = HashValue(hash, model.morphCount);
+    hash = HashValue(hash, model.materialCount);
+    hash = HashValue(hash, model.physicsMode);
+    hash = HashValue(hash, additionalUvs);
+    hash = HashValue(hash, edgeDistance);
+    hash = HashValue(hash, model.edgeScale);
+    hash = HashValue(hash, app->state.selfShadowEnabled);
+    if (model.boneTable) {
+        for (std::uint32_t i = 0; i < model.boneCount; ++i)
+            hash = HashBytes(hash, model.boneTable[i].matInit, sizeof(model.boneTable[i].matInit));
+    }
+    if (model.morphs) {
+        for (std::uint32_t i = 0; i < model.morphCount; ++i)
+            hash = HashValue(hash, model.morphs[i].value);
+    }
+    if (model.materials) {
+        for (std::uint32_t i = 0; i < model.materialCount; ++i) {
+            hash = HashBytes(hash, model.materials[i].edgeColor,
+                             sizeof(model.materials[i].edgeColor));
+            hash = HashValue(hash, model.materials[i].edgeSize);
+        }
+    }
+    return hash;
+}
+
 } // namespace
+
+const float* SkinnedModelPositions(const mdl::ModelRecord* model, std::uint32_t& count) {
+    count = 0;
+    if (!model)
+        return nullptr;
+    const auto it = SkinCache().find(model);
+    if (it == SkinCache().end() || !it->second.valid || it->second.positions.empty())
+        return nullptr;
+    count = it->second.vertexCount;
+    return it->second.positions.data();
+}
 
 void UpdateModelVertexBuffers(MMDApp* app, mdl::ModelRecord* model, const float frameWorld[16]) {
     if (!app || !model || !frameWorld || !model->loadComplete || !model->vertexCount)
         return;
 
     const bool pmx = model->physicsMode == 2;
-    if (pmx)
-        ApplyPmxVertexMorphs(*model);
-    else
-        ApplyPmdVertexMorphs(*model);
-
     auto* mainBuffer = model->vertexBuffer;
     auto* edgeBuffer = model->vertexBuffer2;
     const unsigned additionalUvs = pmx ? model->pmxAdditionalUvCount : 0;
@@ -472,6 +546,16 @@ void UpdateModelVertexBuffers(MMDApp* app, mdl::ModelRecord* model, const float 
         return;
 
     const float edgeDistance = ModelEdgeDistance(app, *model, frameWorld);
+    auto& cache = SkinCache()[model];
+    const std::uint64_t hash = SkinStateHash(app, *model, edgeDistance, additionalUvs);
+    if (cache.valid && cache.hash == hash && cache.mainBuffer == mainBuffer &&
+        cache.edgeBuffer == edgeBuffer && cache.vertexCount == model->vertexCount)
+        return;
+
+    if (pmx)
+        ApplyPmxVertexMorphs(*model);
+    else
+        ApplyPmdVertexMorphs(*model);
     const auto format = mdl::ModelVertexFormat(additionalUvs);
     const UINT count = model->vertexCount;
     void* vertices = nullptr;
@@ -493,8 +577,18 @@ void UpdateModelVertexBuffers(MMDApp* app, mdl::ModelRecord* model, const float 
         SkinPmd(model, edgeDistance, edgeVertices, static_cast<mdl::SkinnedVertexBase*>(vertices));
     }
     DumpModelVertexBuffers(app, model, vertices, edgeVertices, count, format.stride);
+    cache.positions.resize(static_cast<std::size_t>(count) * 3);
+    const auto* bytes = static_cast<const unsigned char*>(vertices);
+    for (UINT i = 0; i < count; ++i)
+        std::memcpy(&cache.positions[static_cast<std::size_t>(i) * 3],
+                    bytes + static_cast<std::size_t>(i) * format.stride, sizeof(float) * 3);
     mainBuffer->Unlock();
     edgeBuffer->Unlock();
+    cache.hash = hash;
+    cache.mainBuffer = mainBuffer;
+    cache.edgeBuffer = edgeBuffer;
+    cache.vertexCount = count;
+    cache.valid = true;
 }
 
 } // namespace mikudancestudio
