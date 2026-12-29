@@ -38,7 +38,7 @@ void ClearHitMaps(MMDAppState& state, int columns) {
     std::fill_n(state.rowHitBand1, kTimelineHitGridStride, -1);
     std::fill_n(state.rowHitBand2, kTimelineHitGridStride, -1);
     std::fill_n(state.rowHitBand3, kTimelineHitGridStride, -1);
-    std::fill(std::begin(state.rowHitAcc), std::end(state.rowHitAcc), -1);
+    std::fill_n(state.rowHitAcc, cells, -1);
 }
 
 struct TimelinePanel {
@@ -74,17 +74,17 @@ struct TimelinePanel {
             const int cx = x + kIcon / 2;
             const int cy = y + kIcon / 2;
             const POINT diamond[4] = {{cx, cy - 5}, {cx + 5, cy}, {cx, cy + 5}, {cx - 5, cy}};
-            HPEN pen =
-                CreatePen(PS_SOLID, 1, selected ? RGB(204, 102, 0) : RGB(110, 110, 110));
-            HBRUSH brush =
-                CreateSolidBrush(selected ? RGB(255, 140, 0) : RGB(165, 165, 165));
-            const auto oldPen = SelectObject(panel, pen);
-            const auto oldBrush = SelectObject(panel, brush);
+            // Cached: creating a pen+brush per marker per repaint was a
+            // major drag-select cost with many keys.
+            static const HPEN penSel = CreatePen(PS_SOLID, 1, RGB(204, 102, 0));
+            static const HPEN penUnsel = CreatePen(PS_SOLID, 1, RGB(110, 110, 110));
+            static const HBRUSH brushSel = CreateSolidBrush(RGB(255, 140, 0));
+            static const HBRUSH brushUnsel = CreateSolidBrush(RGB(165, 165, 165));
+            const auto oldPen = SelectObject(panel, selected ? penSel : penUnsel);
+            const auto oldBrush = SelectObject(panel, selected ? brushSel : brushUnsel);
             Polygon(panel, diamond, 4);
             SelectObject(panel, oldPen);
             SelectObject(panel, oldBrush);
-            DeleteObject(pen);
-            DeleteObject(brush);
         }
     }
 
@@ -229,12 +229,18 @@ void DrawTimelineRuler(MMDApp* app, HDC panel, int scroll, int columns) {
         const auto lineColor = current ? UiThemeColor::SelectionText
                                : major ? UiThemeColor::SelectionFill
                                        : UiThemeColor::SelectionBorder;
-        HPEN line = CreatePen(PS_SOLID, 1, app->ThemeColor(lineColor));
+        static HPEN line = nullptr;
+        static COLORREF lineColorCached = CLR_INVALID;
+        const COLORREF color = app->ThemeColor(lineColor);
+        if (color != lineColorCached) {
+            if (line) DeleteObject(line);
+            line = CreatePen(PS_SOLID, 1, color);
+            lineColorCached = color;
+        }
         const auto oldPen = SelectObject(panel, line);
         MoveToEx(panel, x, kGridTopY, nullptr);
         LineTo(panel, x, listH);
         SelectObject(panel, oldPen);
-        DeleteObject(line);
     }
 }
 
@@ -252,26 +258,15 @@ void UpdateTimelineScroll(MMDApp* app, int scroll, int columns, std::uint32_t la
     scrollInfo.nPos = static_cast<int>(pos);
     app->state.timelineScrollNPage = static_cast<std::int32_t>(scrollInfo.nPage);
     app->state.timelineScrollNPos = scrollInfo.nPos;
-    SetScrollInfo(GetDlgItem(static_cast<HWND>(app->Hwnd()), panel::kTimelineHScroll), SB_CTL,
-                  &scrollInfo, TRUE);
-}
-
-void DrawSelectionBox(MMDApp* app, HDC panel, int height) {
-    HPEN box = CreatePen(PS_SOLID, 1, 0xBFD42D);
-    const auto oldPen = SelectObject(panel, box);
-    const int x = std::max(kListLeft, app->MouseX() - kTimelinePanelLeft);
-    const int y = std::max(kGridTopY + 1, app->MouseY() - TimelinePanelTop());
-    const int x2 = std::min(x, app->SidebarWidth() - kTimelineBoxRightInset - kTimelinePanelLeft);
-    const int y2 = std::min(y, height - kTimelineTrackBottomInset - TimelinePanelTop() - 3);
-    const int ax = app->SelectionBoxAnchorX();
-    const int ay = app->SelectionBoxAnchorY();
-    MoveToEx(panel, ax, ay, nullptr);
-    LineTo(panel, ax, y2);
-    LineTo(panel, x2, y2);
-    LineTo(panel, x2, ay);
-    LineTo(panel, ax, ay);
-    SelectObject(panel, oldPen);
-    DeleteObject(box);
+    static int lastMax = -1, lastPage = -1, lastPos = -1;
+    if (scrollInfo.nMax != lastMax || static_cast<int>(scrollInfo.nPage) != lastPage ||
+        scrollInfo.nPos != lastPos) {
+        lastMax = scrollInfo.nMax;
+        lastPage = static_cast<int>(scrollInfo.nPage);
+        lastPos = scrollInfo.nPos;
+        SetScrollInfo(GetDlgItem(static_cast<HWND>(app->Hwnd()), panel::kTimelineHScroll),
+                      SB_CTL, &scrollInfo, TRUE);
+    }
 }
 
 } // namespace
@@ -303,8 +298,6 @@ void PanelPaint(MMDApp* app) {
 
     RECT rc{};
     GetClientRect(static_cast<HWND>(app->Hwnd()), &rc);
-    if (app->TimelineDragActive() && !app->DraggingTimelineKeys())
-        DrawSelectionBox(app, panel, rc.bottom);
     PostViewRefresh(app);
     rc.bottom -= kTimelineTrackBottomInset;
     rc.left = kTimelinePanelLeft;

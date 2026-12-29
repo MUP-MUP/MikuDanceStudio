@@ -23,6 +23,7 @@
 #define NOMINMAX
 #include <Windows.h>
 
+#include <algorithm>
 #include <cstdint>
 
 #include "mikudancestudio/bottom_panel_layout.hpp"
@@ -402,6 +403,22 @@ void HandleWindowPaint(MMDApp* app) {
 
     BitBlt(hdc, 6, top, side - 10, 50, app->TimelineDC(), 0, 0, SRCCOPY);
     BitBlt(hdc, 6, top + 50, side - 25, rc.bottom - 298 - top, app->PanelDC(), 0, 0, SRCCOPY);
+    // Selection box overlay: drawn here instead of into the panel bitmap
+    // so mouse moves that do not change the selected cell range only
+    // repaint the box outline, not the whole timeline.
+    if (app->TimelineDragActive() && !app->DraggingTimelineKeys()) {
+        static const HPEN boxPen = CreatePen(PS_SOLID, 1, 0xBFD42D);
+        const auto oldPen = SelectObject(hdc, boxPen);
+        const auto oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        const int ax = app->SelectionBoxAnchorX() + 6;
+        const int ay = app->SelectionBoxAnchorY() + top + 50;
+        const int mx = std::clamp(app->MouseX(), 97, side - 16);
+        const int my = std::clamp(app->MouseY(), top + 67, rc.bottom - 251);
+        Rectangle(hdc, std::min(ax, mx), std::min(ay, my), std::max(ax, mx),
+                  std::max(ay, my));
+        SelectObject(hdc, oldPen);
+        SelectObject(hdc, oldBrush);
+    }
     const auto curve = CurvePanelRect(rc.bottom);
     BitBlt(hdc, curve.left, curve.top, kCurvePanelSize, kCurvePanelSize, app->CurveDC(), 0, 0, SRCCOPY);
     EndPaint(hwnd, &ps);

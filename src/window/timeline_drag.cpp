@@ -10,10 +10,101 @@
 
 #include <algorithm>
 #include <iterator>
+#include <utility>
+#include <vector>
 
 namespace mikudancestudio {
 namespace {
 using Band = TimelineSelectionBand;
+
+// Pre-drag selection snapshot. Shift+drag must restore keys that fall out
+// of the current rectangle to their pre-drag state instead of leaving
+// every key the rectangle ever touched selected.
+struct DragSelectionSnapshot {
+    bool valid = false;
+    bool cameraMode = false;
+    std::vector<int> display, morph, bone;
+    std::vector<int> camera, light, shadow, gravity;
+    std::vector<std::pair<int, int>> accessory; // slot, index
+};
+DragSelectionSnapshot g_snapshot;
+// Last cell bounds applied during a box drag; unchanged bounds mean the
+// selection is unchanged and only the box outline needs repainting.
+int g_lastFirstCol = -1, g_lastLastCol = -1, g_lastFirstRow = -1, g_lastLastRow = -1;
+int g_lastBoxLeft = 0, g_lastBoxTop = 0, g_lastBoxRight = 0, g_lastBoxBottom = 0;
+
+template <class Key, class Flag>
+void SnapshotKeys(const Key* keys, std::size_t capacity, Flag flag, std::vector<int>& out) {
+    out.clear();
+    if (!keys) return;
+    for (std::size_t i = 0; i < capacity; ++i)
+        if (keys[i].*flag) out.push_back(static_cast<int>(i));
+}
+template <class Key, class Flag>
+void RestoreKeys(Key* keys, Flag flag, const std::vector<int>& indices) {
+    if (!keys) return;
+    for (int i : indices) keys[i].*flag = 1;
+}
+// Clear only keys the drag may have marked: snapshot members are restored
+// afterwards, so clearing the union of snapshot + visible hit cells is
+// enough. Callers clear visible cells; here we clear snapshot indices
+// first so off-screen keys touched via grouped rows also reset.
+void ClearSnapshotKeys(MMDApp& app) {
+    if (!g_snapshot.valid) return;
+    if (g_snapshot.cameraMode) {
+        auto clear = [](auto* keys, const std::vector<int>& v) {
+            if (keys) for (int i : v) keys[i].selected = 0;
+        };
+        clear(app.CameraKeys(), g_snapshot.camera);
+        clear(app.LightKeys(), g_snapshot.light);
+        clear(app.ShadowKeys(), g_snapshot.shadow);
+        clear(app.GravityKeys(), g_snapshot.gravity);
+        for (auto& [slot, i] : g_snapshot.accessory)
+            if (auto* keys = app.AccessoryKeys(slot)) keys[i].selected = 0;
+    } else if (auto* model = app.SelectedModel()) {
+        auto clear = [](auto* keys, const std::vector<int>& v) {
+            for (int i : v) keys[i].allocated = 0;
+        };
+        clear(model->displayKeys, g_snapshot.display);
+        clear(model->morphKeys, g_snapshot.morph);
+        clear(model->boneKeys, g_snapshot.bone);
+    }
+}
+void RestoreSnapshotKeys(MMDApp& app) {
+    if (!g_snapshot.valid) return;
+    if (g_snapshot.cameraMode) {
+        RestoreKeys(app.CameraKeys(), &mdl::CameraKey::selected, g_snapshot.camera);
+        RestoreKeys(app.LightKeys(), &mdl::LightKey::selected, g_snapshot.light);
+        RestoreKeys(app.ShadowKeys(), &mdl::SelfShadowKey::selected, g_snapshot.shadow);
+        RestoreKeys(app.GravityKeys(), &mdl::GravityKey::selected, g_snapshot.gravity);
+        for (auto& [slot, i] : g_snapshot.accessory)
+            if (auto* keys = app.AccessoryKeys(slot)) keys[i].selected = 1;
+    } else if (auto* model = app.SelectedModel()) {
+        RestoreKeys(model->displayKeys, &mdl::DisplayKey::allocated, g_snapshot.display);
+        RestoreKeys(model->morphKeys, &mdl::MorphKey::allocated, g_snapshot.morph);
+        RestoreKeys(model->boneKeys, &mdl::BoneKey::allocated, g_snapshot.bone);
+    }
+}
+void TakeSnapshot(MMDApp& app) {
+    g_snapshot = {};
+    g_snapshot.valid = true;
+    g_snapshot.cameraMode = app.CameraMode() != 0;
+    g_lastFirstCol = g_lastLastCol = g_lastFirstRow = g_lastLastRow = -1;
+    if (g_snapshot.cameraMode) {
+        SnapshotKeys(app.CameraKeys(), mdl::kTimelineKeyCapacity, &mdl::CameraKey::selected, g_snapshot.camera);
+        SnapshotKeys(app.LightKeys(), mdl::kTimelineKeyCapacity, &mdl::LightKey::selected, g_snapshot.light);
+        SnapshotKeys(app.ShadowKeys(), mdl::kTimelineKeyCapacity, &mdl::SelfShadowKey::selected, g_snapshot.shadow);
+        SnapshotKeys(app.GravityKeys(), mdl::kTimelineKeyCapacity, &mdl::GravityKey::selected, g_snapshot.gravity);
+        for (int slot = 0; slot < mdl::kAccessorySlotCount; ++slot)
+            if (auto* keys = app.AccessoryKeys(slot))
+                for (std::size_t i = 0; i < mdl::kTimelineKeyCapacity; ++i)
+                    if (keys[i].selected) g_snapshot.accessory.emplace_back(slot, static_cast<int>(i));
+    } else if (auto* model = app.SelectedModel()) {
+        SnapshotKeys(model->displayKeys, mdl::kDisplayKeyCapacity, &mdl::DisplayKey::allocated, g_snapshot.display);
+        SnapshotKeys(model->morphKeys, mdl::kMorphKeyCapacity, &mdl::MorphKey::allocated, g_snapshot.morph);
+        SnapshotKeys(model->boneKeys, mdl::kBoneKeyCapacity, &mdl::BoneKey::allocated, g_snapshot.bone);
+    }
+}
 
 void ClickKey(MMDApp& app, std::uint8_t& selected) {
     if (app.ShiftModifierActive()) {
@@ -110,9 +201,12 @@ void MarkGlobalRows(MMDApp& app, CellRange columns, int top, int bottom, CellRan
 }
 
 void SelectGlobalBox(MMDApp& app, CellRange columns, int top, int bottom) {
-    if (!app.ShiftModifierActive()) {
+    {
         constexpr CellRange all{0, kTimelineHitGridStride};
         MarkGlobalRows(app, all, TimelineFirstTrackY(), TimelineFirstAccessoryY(), all, 0);
+        ClearSnapshotKeys(app);
+        if (app.ShiftModifierActive())
+            RestoreSnapshotKeys(app);
     }
     const auto rows =
         SelectionBounds(top, bottom, TimelineFirstAccessoryY(), kTimelineTrackRowHeight);
@@ -120,7 +214,8 @@ void SelectGlobalBox(MMDApp& app, CellRange columns, int top, int bottom) {
 }
 
 void SelectModelBox(MMDApp& app, mdl::ModelRecord& model, CellRange columns, CellRange rows) {
-    if (!app.ShiftModifierActive()) {
+    {
+        ClearSnapshotKeys(app);
         // MMD resets the display and bone roots explicitly, leaving the morph root alone.
         model.displayKeys[0].allocated = 0;
         model.boneKeys[0].allocated = 0;
@@ -132,6 +227,8 @@ void SelectModelBox(MMDApp& app, mdl::ModelRecord& model, CellRange columns, Cel
             if (const int hit = app.state.rowHitBone[cell]; hit > 0)
                 model.boneKeys[hit].allocated = 0;
         }
+        if (app.ShiftModifierActive())
+            RestoreSnapshotKeys(app);
     }
     const auto mark = static_cast<std::uint8_t>(!app.CtrlModifierActive());
     const auto select = [mark](auto* keys, int hit) {
@@ -161,11 +258,30 @@ void UpdateSelectionBox(MMDApp& app) {
                                    kTimelineFirstFrameX, kTimelineFrameColumnWidth);
     // MMD uses the pixel limit here even though the range is already in columns.
     columns.last = std::min(columns.last, app.SidebarWidth() - kTimelineBoxRightInset);
+    const auto rows =
+        SelectionBounds(top, bottom, TimelineFirstTrackY(), kTimelineTrackRowHeight);
+    // Selection only depends on the cell bounds. If they are unchanged,
+    // skip the full panel repaint (background, ruler, every key marker)
+    // and repaint just the union of the old/new box outlines; the box is
+    // drawn as a WM_PAINT overlay.
+    const int boxLeft = std::min(x, app.MouseX()), boxRight = std::max(x, app.MouseX());
+    if (columns.first == g_lastFirstCol && columns.last == g_lastLastCol &&
+        rows.first == g_lastFirstRow && rows.last == g_lastLastRow) {
+        RECT rc{std::min(boxLeft, g_lastBoxLeft) - 2, std::min(top, g_lastBoxTop) - 2,
+                std::max(boxRight, g_lastBoxRight) + 3, std::max(bottom, g_lastBoxBottom) + 3};
+        InvalidateRect(static_cast<HWND>(app.Hwnd()), &rc, FALSE);
+        g_lastBoxLeft = boxLeft; g_lastBoxTop = top;
+        g_lastBoxRight = boxRight; g_lastBoxBottom = bottom;
+        return;
+    }
+    g_lastFirstCol = columns.first; g_lastLastCol = columns.last;
+    g_lastFirstRow = rows.first; g_lastLastRow = rows.last;
+    g_lastBoxLeft = boxLeft; g_lastBoxTop = top;
+    g_lastBoxRight = boxRight; g_lastBoxBottom = bottom;
     if (app.CameraMode())
         SelectGlobalBox(app, columns, top, bottom);
     else if (auto* model = app.SelectedModel())
-        SelectModelBox(app, *model, columns,
-                       SelectionBounds(top, bottom, TimelineFirstTrackY(), kTimelineTrackRowHeight));
+        SelectModelBox(app, *model, columns, rows);
     else
         return;
     PanelPaint(&app);
@@ -274,6 +390,8 @@ void BeginTimelineDrag(MMDApp& app) {
     app.SelectionBoxAnchorY() = app.MouseY() - TimelinePanelTop();
     if (app.DraggingTimelineKeys())
         CaptureDragSelection(app);
+    else
+        TakeSnapshot(app);
     PanelPaint(&app);
     app.ClearTimelineRange();
     SelectionReeval(&app);
@@ -292,6 +410,10 @@ void EndTimelineDrag(MMDApp& app) {
     app.ReleaseTimelineSelectionRecords();
     app.TimelineDragActive() = 0;
     app.DraggingTimelineKeys() = 0;
+    g_snapshot = {};
+    g_lastFirstCol = g_lastLastCol = g_lastFirstRow = g_lastLastRow = -1;
+    PanelPaint(&app);
+    app.ClearTimelineRange();
     RefreshFrameSelection(app);
 }
 
