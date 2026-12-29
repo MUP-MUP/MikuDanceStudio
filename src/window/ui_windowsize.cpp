@@ -49,6 +49,7 @@ void LayoutTimelineControls(HWND hwnd, int side, int bottom) {
     MoveCtrl(hwnd, panel::kRegisterScopeCombo, center - 118 + copyShift, bottom - 193, 100, 400);
     MoveCtrl(hwnd, panel::kSelectRangeButton, center - 4 + copyShift, bottom - 181, 60, 18);
     MoveCtrl(hwnd, panel::kExpandShrinkButton, center + 60 + copyShift, bottom - 181, 60, 18);
+    MoveCtrl(hwnd, panel::kBoneDisableButton, center + 128 + copyShift, bottom - 224, 56, 18);
 }
 
 void LayoutModelAndCameraControls(HWND hwnd, int bottom) {

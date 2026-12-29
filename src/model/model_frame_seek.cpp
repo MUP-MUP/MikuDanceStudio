@@ -22,6 +22,7 @@ int SeekModelFrame(mdl::ModelRecord& model, int frameArg, int physicsMode) {
     timeline::ApplyDisplayKey(model, display);
 
     int result = 0;
+    const bool boneFrozen = BoneAnimationDisabled();
     for (std::uint32_t i = 0; i < model.morphCount; ++i) {
         auto cursor = i;
         timeline::AdvanceTrack(model.morphKeys, cursor, frame);
@@ -37,7 +38,7 @@ int SeekModelFrame(mdl::ModelRecord& model, int frameArg, int physicsMode) {
         result = i + 1;
     }
 
-    for (std::uint32_t i = 0; i < model.boneCount; ++i) {
+    for (std::uint32_t i = 0; !boneFrozen && i < model.boneCount; ++i) {
         if (!timeline::SupportsTranslation(model.boneTable[i]))
             continue;
         auto cursor = i;
