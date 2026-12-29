@@ -1098,6 +1098,11 @@ bool CmdFileMenu(MMDApp* app, HWND hwnd, std::uint16_t id) {
         files::Open(*app, files::Type::LipSync);
         break;
 
+    case MDS_CMD_EXPORT_ALEMBIC:
+        app->state.enterKeyState = 1;
+        ExportAlembic(app);
+        break;
+
     case MDS_CMD_RENDER_VIDEO: {
         app->LetterKeyState(LetterKey::V) = 1;
         app->state.enterKeyState = 1;
