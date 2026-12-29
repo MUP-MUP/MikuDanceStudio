@@ -413,7 +413,7 @@ void HandleWindowPaint(MMDApp* app) {
         const int ax = app->SelectionBoxAnchorX() + 6;
         const int ay = app->SelectionBoxAnchorY() + top + 50;
         const int mx = std::clamp(app->MouseX(), 97, side - 16);
-        const int my = std::clamp(app->MouseY(), top + 67, rc.bottom - 251);
+        const int my = std::clamp(static_cast<int>(app->MouseY()), static_cast<int>(top + 67), static_cast<int>(rc.bottom - 251));
         Rectangle(hdc, std::min(ax, mx), std::min(ay, my), std::max(ax, mx),
                   std::max(ay, my));
         SelectObject(hdc, oldPen);
