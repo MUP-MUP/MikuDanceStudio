@@ -22,29 +22,33 @@ void MoveCtrl(HWND parent, int id, int x, int y, int w, int h) {
 void LayoutTimelineControls(HWND hwnd, int side, int bottom) {
     const int center = side / 2;
     const int top = TimelineOriginY();
-    MoveCtrl(hwnd, panel::kUndoButton, center - 80, top + 21, 70, 24);
-    MoveCtrl(hwnd, panel::kRedoButton, center + 10, top + 21, 70, 24);
-    MoveCtrl(hwnd, panel::kPreviousFrameButton, center - 49, top + 67, 20, 24);
-    MoveCtrl(hwnd, panel::kNextFrameButton, center + 29, top + 67, 20, 24);
-    MoveCtrl(hwnd, panel::kPreviousKeyframeButton, center - 79, top + 69, 20, 22);
-    MoveCtrl(hwnd, panel::kNextKeyframeButton, center + 59, top + 69, 20, 22);
-    MoveCtrl(hwnd, panel::kCurrentFrameEdit, center - 27, top + 66, 54, 24);
-    MoveCtrl(hwnd, panel::kLastFrameButton, side - 30, top + 69, 20, 22);
-    MoveCtrl(hwnd, panel::kFirstFrameButton, 15, top + 69, 20, 22);
+    // Frame operation group (incl. first/last) where the copy group was;
+    // undo/redo below it. Copy group shifted right into the empty space.
+    const int frameX = center - 119;
+    MoveCtrl(hwnd, panel::kFirstFrameButton, frameX, bottom - 224, 20, 22);
+    MoveCtrl(hwnd, panel::kPreviousKeyframeButton, frameX + 23, bottom - 224, 20, 22);
+    MoveCtrl(hwnd, panel::kPreviousFrameButton, frameX + 46, bottom - 224, 20, 24);
+    MoveCtrl(hwnd, panel::kCurrentFrameEdit, frameX + 69, bottom - 225, 54, 24);
+    MoveCtrl(hwnd, panel::kNextFrameButton, frameX + 126, bottom - 224, 20, 24);
+    MoveCtrl(hwnd, panel::kNextKeyframeButton, frameX + 149, bottom - 224, 20, 22);
+    MoveCtrl(hwnd, panel::kLastFrameButton, frameX + 172, bottom - 224, 20, 22);
+    MoveCtrl(hwnd, panel::kUndoButton, frameX, bottom - 196, 70, 24);
+    MoveCtrl(hwnd, panel::kRedoButton, frameX + 75, bottom - 196, 70, 24);
 
-    MoveCtrl(hwnd, panel::kTimelineVScroll, side - 19, top + 162, 16, bottom - 410 - top);
+    MoveCtrl(hwnd, panel::kTimelineVScroll, side - 19, top + 67, 16, bottom - 315 - top);
     MoveCtrl(hwnd, panel::kTimelineHScroll, 97, bottom - 247, side - 116, 16);
     MoveCtrl(hwnd, panel::kShowCurrentFrameButton, 8, bottom - 247, 80, 18);
-    MoveCtrl(hwnd, panel::kSelectColumnButton, center + 15, bottom - 224, 50, 18);
-    MoveCtrl(hwnd, panel::kDeleteFramesButton, center + 70, bottom - 224, 50, 18);
-    MoveCtrl(hwnd, panel::kCopyFramesButton, center - 119, bottom - 224, 40, 18);
-    MoveCtrl(hwnd, panel::kPasteButton, center - 76, bottom - 224, 40, 18);
-    MoveCtrl(hwnd, panel::kReversePasteButton, center - 33, bottom - 224, 40, 18);
-    MoveCtrl(hwnd, panel::kRangeStartEdit, center - 3, bottom - 201, 50, 14);
-    MoveCtrl(hwnd, panel::kRangeStopEdit, center + 69, bottom - 201, 50, 14);
-    MoveCtrl(hwnd, panel::kRegisterScopeCombo, center - 118, bottom - 193, 100, 400);
-    MoveCtrl(hwnd, panel::kSelectRangeButton, center - 4, bottom - 181, 60, 18);
-    MoveCtrl(hwnd, panel::kExpandShrinkButton, center + 60, bottom - 181, 60, 18);
+    const int copyShift = 260;
+    MoveCtrl(hwnd, panel::kSelectColumnButton, center + 15 + copyShift, bottom - 224, 50, 18);
+    MoveCtrl(hwnd, panel::kDeleteFramesButton, center + 70 + copyShift, bottom - 224, 50, 18);
+    MoveCtrl(hwnd, panel::kCopyFramesButton, center - 119 + copyShift, bottom - 224, 40, 18);
+    MoveCtrl(hwnd, panel::kPasteButton, center - 76 + copyShift, bottom - 224, 40, 18);
+    MoveCtrl(hwnd, panel::kReversePasteButton, center - 33 + copyShift, bottom - 224, 40, 18);
+    MoveCtrl(hwnd, panel::kRangeStartEdit, center - 3 + copyShift, bottom - 201, 50, 14);
+    MoveCtrl(hwnd, panel::kRangeStopEdit, center + 69 + copyShift, bottom - 201, 50, 14);
+    MoveCtrl(hwnd, panel::kRegisterScopeCombo, center - 118 + copyShift, bottom - 193, 100, 400);
+    MoveCtrl(hwnd, panel::kSelectRangeButton, center - 4 + copyShift, bottom - 181, 60, 18);
+    MoveCtrl(hwnd, panel::kExpandShrinkButton, center + 60 + copyShift, bottom - 181, 60, 18);
 }
 
 void LayoutModelAndCameraControls(HWND hwnd, int bottom) {

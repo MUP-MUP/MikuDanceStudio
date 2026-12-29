@@ -275,10 +275,7 @@ bool ReadPmdEnglish(ModelFile& file, mdl::ModelRecord& model, std::uint8_t showL
         file.ReadBytes(model.nameEn, mdl::kPmdModelNameBytes);
         model.nameEn[mdl::kPmdModelNameBytes - 1] = 0;
         ReadPmdName(file, model.commentEn);
-        if (model.englishUI && showLoadMessages &&
-            MessageBoxA(hwnd, model.commentEn, "model infomation", MB_TOPMOST | MB_OKCANCEL) !=
-                IDOK)
-            return false;
+        // Model info dialog suppressed (custom build).
         for (std::uint32_t i = 0; i < model.boneCount; ++i)
             ReadPmdName(file, model.boneTable[i].nameEn);
         for (std::uint32_t i = 1; i < model.morphCount; ++i)
@@ -395,10 +392,7 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
     file.ReadBytes(model.name, mdl::kPmdModelNameBytes);
     file.Read(model.comment);
     model.comment[sizeof model.comment - 1] = 0;
-    if (!enData && showLoadMessages &&
-        MessageBoxA(hwnd, model.comment, kTitleModelInfoJp, MB_TOPMOST | MB_OKCANCEL) != IDOK) {
-        return false;
-    }
+    // Model info dialog suppressed (custom build).
 
     if (!ReadPmdGeometry(file, model, renderer))
         return false;

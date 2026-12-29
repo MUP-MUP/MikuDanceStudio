@@ -60,7 +60,7 @@ void RefreshTimelineScrollbar(MMDApp* app, int clientHeight) {
         app->state.scrollNMax = app->DisplayObjectListMatchCount() - 2;
         app->state.scrollNPos = app->DisplayObjectListScrollPosition();
     }
-    const int page = (clientHeight - 398 - TimelineOriginY()) / 14 - 1;
+    const int page = (clientHeight - 303 - TimelineOriginY()) / 14 - 1;
     app->state.scrollNMax += page;
     app->state.scrollNPage = page;
     SetScrollInfo(GetDlgItem(app->MainWindow(), panel::kTimelineVScroll), SB_CTL,
@@ -99,7 +99,7 @@ void HandleWindowPaint(MMDApp* app) {
         SelectObject(hdc, brush);
         DeleteObject(grip);
     }
-    Rectangle(hdc, 0, top + 47, side, top + 50);
+    Rectangle(hdc, 0, top, side, top + 3);
     Rectangle(hdc, side - 2, top, side + 9, rc.bottom - 160);
     FillPanelBottom(hdc, 0, rc.bottom - 160, rc.right, rc.bottom,
                     app->ThemeColor(UiThemeColor::WindowFill),
@@ -112,21 +112,17 @@ void HandleWindowPaint(MMDApp* app) {
 
     HPEN black = CreatePen(0, 1, 0x1C1C1F);
     SelectObject(hdc, black);
-    MoveToEx(hdc, 3, top + 50, nullptr);
-    LineTo(hdc, side - 3, top + 50);
+    MoveToEx(hdc, 3, top, nullptr);
+    LineTo(hdc, side - 3, top);
     LineTo(hdc, side - 3, rc.bottom - 161);
     LineTo(hdc, 3, rc.bottom - 161);
-    LineTo(hdc, 3, top + 50);
-    MoveToEx(hdc, side - 4, top + 95, nullptr);
-    LineTo(hdc, side - 4, top + 145);
+    LineTo(hdc, 3, top);
 
     const bool en = app->EnglishUI() != 0;
     if (en) {
-        Lbl(app, "frame manipulation", hdc, 12, side / 2 - 50, top + 51);
-        Lbl(app, "-", hdc, 12, side / 2 + 55, rc.bottom - 198);
+        Lbl(app, "-", hdc, 12, side / 2 + 315, rc.bottom - 198);
     } else {
-        Lbl(app, kJpLblFrameManip, hdc, 12, side / 2 - 35, top + 51);
-        Lbl(app, kJpLblWave, hdc, 12, side / 2 + 52, rc.bottom - 198);
+        Lbl(app, kJpLblWave, hdc, 12, side / 2 + 312, rc.bottom - 198);
     }
 
     if (app->FloatingWindow() == nullptr) {
@@ -135,8 +131,8 @@ void HandleWindowPaint(MMDApp* app) {
         const int viewTop = app->state.hideTop;
         Rectangle(hdc, 0, 0, app->state.hideLeft, top);
         Rectangle(hdc, app->state.hideRight, 0, rc.right, top);
-        if (viewTop > rc.top + 25) {
-            Rectangle(hdc, 0, 0, rc.right, viewTop - 25);
+        if (viewTop > rc.top) {
+            Rectangle(hdc, 0, 0, rc.right, viewTop);
             Rectangle(hdc, 0, app->state.hideBottom + 32, rc.right, top);
         }
         SelectObject(hdc, oldBrush);
@@ -159,10 +155,6 @@ void HandleWindowPaint(MMDApp* app) {
     SelectObject(hdc, oldBrush);
     DeleteObject(gray);
 
-    if (en)
-        Lbl(app, "bone/frame manipulation", hdc, 12, side / 2 - 70, top + 7);
-    else
-        Lbl(app, kJpLblBoneFrameManip, hdc, 12, side / 2 - 55, top + 7);
 
     if (en) {
         Lbl(app, "model manipulation", hdc, 12, 238, rc.bottom - 155);
@@ -408,8 +400,8 @@ void HandleWindowPaint(MMDApp* app) {
     if (app->FloatingWindow() == nullptr)
         PaintViewportStatus(hdc); // 0x42C140
 
-    BitBlt(hdc, 6, top + 95, side - 10, 50, app->TimelineDC(), 0, 0, SRCCOPY);
-    BitBlt(hdc, 6, top + 145, side - 25, rc.bottom - 393 - top, app->PanelDC(), 0, 0, SRCCOPY);
+    BitBlt(hdc, 6, top, side - 10, 50, app->TimelineDC(), 0, 0, SRCCOPY);
+    BitBlt(hdc, 6, top + 50, side - 25, rc.bottom - 298 - top, app->PanelDC(), 0, 0, SRCCOPY);
     const auto curve = CurvePanelRect(rc.bottom);
     BitBlt(hdc, curve.left, curve.top, kCurvePanelSize, kCurvePanelSize, app->CurveDC(), 0, 0, SRCCOPY);
     EndPaint(hwnd, &ps);

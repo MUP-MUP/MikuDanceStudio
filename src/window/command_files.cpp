@@ -233,8 +233,24 @@ void RefreshRecentMenu(MMDApp& app) {
     } else {
         for (std::size_t i = 0; i < g_recentProjects.size() && i < kRecentLimit; ++i) {
             const std::wstring& path = g_recentProjects[i];
-            const std::size_t slash = path.find_last_of(L"\\/");
-            std::wstring label = slash == std::wstring::npos ? path : path.substr(slash + 1);
+            // Label: file name plus up to two parent directory levels,
+            // e.g. grandparent\parent\file.pmm.
+            std::wstring label = path;
+            {
+                std::size_t cut = std::wstring::npos;
+                std::size_t searchEnd = path.size();
+                for (int level = 0; level < 3; ++level) {
+                    const std::size_t slash = path.find_last_of(L"\\/", searchEnd - 1);
+                    if (slash == std::wstring::npos || slash == 0) {
+                        cut = std::wstring::npos;
+                        break;
+                    }
+                    cut = slash + 1;
+                    searchEnd = slash;
+                }
+                if (cut != std::wstring::npos)
+                    label = path.substr(cut);
+            }
             // Escape & so filenames are not treated as mnemonics.
             for (std::size_t pos = 0; (pos = label.find(L'&', pos)) != std::wstring::npos;
                  pos += 2)

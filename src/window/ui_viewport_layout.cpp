@@ -45,13 +45,19 @@ void LayoutViewportPanels(MMDApp* app) {
     moveLeft(panel::kCameraDistanceButton, 579, 8, 36, 21);
     moveLeft(panel::kReadoutDistEdit, 616, 11, 53, 14);
 
-    moveRight(panel::kCoordAxisCheckbox, 140, -22, 50, 20);
-    moveRight(panel::kFrameVolumeCheckbox, 195, -22, 50, 20);
-    moveRight(panel::kInfoCheckbox, 250, -22, 50, 20);
-    moveRight(panel::kSelfShadowCheckbox, 305, -22, 50, 20);
-    moveRight(panel::kGoToFrameButton, 360, -22, 40, 20);
-    moveRight(panel::kGotoFrameEdit, 398, -19, 35, 14);
-    moveRight(panel::kSetGoToFrameButton, 441, -22, 40, 20);
+    // Former top-header group: now right-aligned in the readout bar,
+    // to the right of the distance field.
+    const int readoutY = viewport.bottom + 5;
+    const auto moveReadoutRight = [&](int id, int xFromRight, int width, int height) {
+        move(id, client.right - xFromRight, readoutY, width, height);
+    };
+    moveReadoutRight(panel::kCoordAxisCheckbox, 60, 50, 20);
+    moveReadoutRight(panel::kFrameVolumeCheckbox, 115, 50, 20);
+    moveReadoutRight(panel::kInfoCheckbox, 170, 50, 20);
+    moveReadoutRight(panel::kSelfShadowCheckbox, 225, 50, 20);
+    moveReadoutRight(panel::kGoToFrameButton, 280, 40, 20);
+    move(panel::kGotoFrameEdit, client.right - 318, readoutY + 3, 35, 14);
+    moveReadoutRight(panel::kSetGoToFrameButton, 361, 40, 20);
 
     RefreshVisibleControls(window, panel::kModelEditToggle, panel::kCoordAxisCheckbox);
 }

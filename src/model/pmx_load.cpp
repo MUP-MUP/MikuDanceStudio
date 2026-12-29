@@ -897,18 +897,7 @@ bool LoadPMX(mdl::ModelRecord* modelRecord, D3DRenderer* renderer, std::uint8_t 
     readModelText(TextSlot::englishName, model.nameEn);
     readModelText(TextSlot::japaneseComment, model.comment, L"\x60C5\x5831\x306A\x3057");
     readModelText(TextSlot::englishComment, model.commentEn, L"NoInfo");
-    if (showLoadMessages) {
-        const int r = MessageBoxW(hwnd,
-                                  model.pmxTextBuffers[static_cast<std::size_t>(
-                                      enData ? mdl::PmxTextBufferSlot::englishComment
-                                             : mdl::PmxTextBufferSlot::japaneseComment)],
-                                  enData ? L"model infomation\u60c5\u5831"
-                                         : L"\u30e2\u30c7\u30eb\u60c5\u5831",
-                                  MB_TOPMOST | MB_OKCANCEL);
-        if (r != IDOK) {
-            return false;
-        }
-    }
+    // Model info dialog suppressed (custom build).
 
     if (!ReadPmxGeometry(file, model, renderer))
         return false;

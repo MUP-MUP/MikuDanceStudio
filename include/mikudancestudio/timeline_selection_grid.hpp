@@ -26,13 +26,13 @@ inline bool OnTimelineSplitter(int y) {
     const int origin = TimelineOriginY();
     return origin > 0 && y >= origin - 4 && y <= origin + 4;
 }
-inline int TimelineFirstTrackY() { return 160 + TimelineOriginY(); }
+inline int TimelineFirstTrackY() { return 65 + TimelineOriginY(); }
 inline constexpr int kTimelineFixedTracks = 4;
 inline int TimelineFirstAccessoryY() {
     return TimelineFirstTrackY() + kTimelineFixedTracks * kTimelineTrackRowHeight;
 }
 inline constexpr int kTimelinePanelLeft = 6;
-inline int TimelinePanelTop() { return 145 + TimelineOriginY(); }
+inline int TimelinePanelTop() { return 50 + TimelineOriginY(); }
 
 // Zero means an empty model cell. The first key and collapsed groups have
 // distinct hit values because no individual key index identifies a group.

@@ -84,13 +84,13 @@ void PaintTimelinePanelBackground(HDC hdc) {
     // fstp dword; the fld/fstp pair is register shuffling only).
     float t = static_cast<float>(-45.0 / ((50.0 - static_cast<double>(bottom)) - 161.0));
     std::uint32_t lerp = ColorLerp(colA, colB, t);            // 0x42CEFD (0x40AD00)
-    FillPanelBottom(hdc, 3, top + 50, side - 3, top + 95, colA, lerp, 1); // 0x42CF1F (0x40DF10)
+    // Header band removed: no fill above the timeline strip.
 
     // Row 2 (0x42CF24..0x42CF78): t2 = ((50.0-bottom)-228.0)/((50.0-bottom)-161.0).
     t = static_cast<float>(((50.0 - static_cast<double>(bottom)) - 228.0) /
                            ((50.0 - static_cast<double>(bottom)) - 161.0));
     const std::uint32_t lerp2 = ColorLerp(colA, colB, t);         // 0x42CF5E
-    FillPanelBottom(hdc, 3, top + 95, 6, bottom - 228, lerp, lerp2, 1); // 0x42CF78
+    FillPanelBottom(hdc, 3, top, 6, bottom - 228, lerp, lerp2, 1);
 
     // Row 3 (0x42CF7D..0x42CFF6): the span (50.0-bottom)-161.0 (original
     // decompiler name v30) is kept as a
@@ -101,7 +101,7 @@ void PaintTimelinePanelBackground(HDC hdc) {
         ColorLerp(colA, colB, static_cast<float>(-111.0 / row3Span)); // 0x42CFB5
     const std::uint32_t lerpNeg94 =
         ColorLerp(colA, colB, static_cast<float>(-94.0 / row3Span));               // 0x42CFD5
-    FillPanelBottom(hdc, side - 19, top + 144, side - 3, top + 161, lerpNeg94, lerpNeg111, 1); // 0x42CFF6
+    FillPanelBottom(hdc, side - 19, top + 49, side - 3, top + 66, lerpNeg94, lerpNeg111, 1);
 
     // Row 4 (0x42CFFB..0x42D05C): t4 = ((50.0-bottom)-248.0)/((50.0-bottom)-161.0).
     t = static_cast<float>(((50.0 - static_cast<double>(bottom)) - 248.0) /
@@ -113,8 +113,7 @@ void PaintTimelinePanelBackground(HDC hdc) {
     FillPanelBottom(hdc, 3, bottom - 157, 215, bottom - 3, app->ThemeColorAt(6),
                     app->ThemeColorAt(7),
                     1); // 0x42D089
-    FillPanelBottom(hdc, 3, top + 3, side - 3, top + 47, app->ThemeColorAt(4), app->ThemeColorAt(5),
-                    1); // 0x42D0B1
+    // Header band removed.
     FillPanelBottom(hdc, 218, bottom - 157, 358, bottom - 3, app->ThemeColorAt(8),
                     app->ThemeColorAt(9),
                     1); // 0x42D0E1
@@ -261,8 +260,7 @@ void PaintViewportStatus(HDC hdc) {
     const std::int32_t hideTop = app->state.hideTop;       // 0xA0D44
     const std::int32_t hideBottom = app->state.hideBottom; // 0xA0D4C
 
-    FillPanelBottom(hdc, xBase, hideTop - 25, right, hideTop - 1, 0x36363Cu, 0x2B2B2Eu,
-                    1); // 0x42C1C7
+    // Top status band removed; status text overlays the viewport.
     FillPanelBottom(hdc, xBase, hideBottom, right, hideBottom + 32, 0x2B2B2Eu, 0x36363Cu,
                     1); // 0x42C1E8
 
@@ -270,7 +268,7 @@ void PaintViewportStatus(HDC hdc) {
     HDC compat = CreateCompatibleDC(nullptr); // 0x42C1EF
     SelectObject(compat,
                  reinterpret_cast<HGDIOBJ>(app->state.bmpRes119)); // this+0x2F4 (756)
-    BitBlt(hdc, blitX - 58, hideTop - 24, 49, 24, compat, 0, 0,
+    BitBlt(hdc, blitX - 58, hideTop + 1, 49, 24, compat, 0, 0,
            0xCC0020u); // 0x42C226 (SRCCOPY)
     DeleteDC(compat);  // 0x42C22D
 
@@ -284,18 +282,18 @@ void PaintViewportStatus(HDC hdc) {
     if (app->CameraMode() != 0) {    // 0x2F8: camera/light mode
         if (app->EnglishUI() != 0) { // 0xA0B4C
             if (playing) {
-                DrawGlyph(app, "Playing", hdc, 20, xBase + 10, hideTop - 22, 0xFF, 0xFF, 0xFF,
+                DrawGlyph(app, "Playing", hdc, 20, xBase + 10, hideTop + 3, 0xFF, 0xFF, 0xFF,
                           1); // 0x42C287
             } else {
                 // Accessory slot array this+0x9DD70 [byte this+0x9E170].
                 mdl::AccessoryRecord* acc = app->AccessorySlot(app->SelectedAccessorySlot());
                 if (acc == nullptr) {
-                    DrawGlyph(app, "camera light accessary", hdc, 20, xBase + 10, hideTop - 22,
+                    DrawGlyph(app, "camera light accessary", hdc, 20, xBase + 10, hideTop + 3,
                               0xFF, 0xFF, 0xFF, 1); // 0x42C316
                 } else {
                     sprintf_s(buffer, 0x100, "camera light accessary / %s",
                               acc->name); // 0x42C2BC
-                    DrawGlyph(app, buffer, hdc, 20, xBase + 10, hideTop - 22, 0xFF, 0xFF, 0xFF,
+                    DrawGlyph(app, buffer, hdc, 20, xBase + 10, hideTop + 3, 0xFF, 0xFF, 0xFF,
                               1); // 0x42C2EB
                 }
             }
@@ -304,16 +302,16 @@ void PaintViewportStatus(HDC hdc) {
             return;
         }
         if (playing) {
-            DrawGlyph(app, kJpPlaying, hdc, 16, xBase + 10, hideTop - 20, 0xFF, 0xFF, 0xFF,
+            DrawGlyph(app, kJpPlaying, hdc, 16, xBase + 10, hideTop + 5, 0xFF, 0xFF, 0xFF,
                       1); // 0x42C39A
         } else {
             mdl::AccessoryRecord* acc = app->AccessorySlot(app->SelectedAccessorySlot());
             if (acc == nullptr) {
-                DrawGlyph(app, kJpCamLightAccessoryPanel, hdc, 16, xBase + 10, hideTop - 20, 0xFF,
+                DrawGlyph(app, kJpCamLightAccessoryPanel, hdc, 16, xBase + 10, hideTop + 5, 0xFF,
                           0xFF, 0xFF, 1); // 0x42C429
             } else {
                 sprintf_s(buffer, 0x100, kJpCamLightAccessoryPanelFmt, acc->name); // 0x42C3CF
-                DrawGlyph(app, buffer, hdc, 16, xBase + 10, hideTop - 20, 0xFF, 0xFF, 0xFF,
+                DrawGlyph(app, buffer, hdc, 16, xBase + 10, hideTop + 5, 0xFF, 0xFF, 0xFF,
                           1); // 0x42C3FE
             }
         }
@@ -322,7 +320,7 @@ void PaintViewportStatus(HDC hdc) {
     } else {          // bone mode
         if (app->EnglishUI() != 0) {
             if (playing) {
-                DrawGlyph(app, "Playing", hdc, 20, xBase + 10, hideTop - 22, 0xFF, 0xFF, 0xFF,
+                DrawGlyph(app, "Playing", hdc, 20, xBase + 10, hideTop + 3, 0xFF, 0xFF, 0xFF,
                           1); // 0x42C492
             } else {
                 mdl::ModelRecord* model = app->SelectedModel();
@@ -335,7 +333,7 @@ void PaintViewportStatus(HDC hdc) {
                         sprintf_s(buffer, 0x100, "%s : %s", record.nameEn,
                                   record.boneTable[boneIdx].nameEn);
                     }
-                    const int width = DrawGlyph(app, buffer, hdc, 20, xBase + 10, hideTop - 22,
+                    const int width = DrawGlyph(app, buffer, hdc, 20, xBase + 10, hideTop + 3,
                                                 0xFF, 0xFF, 0xFF, 1); // 0x42C545
                     // Trace-mode line pair: byte 0x9ED98 & (slot==0xA0430)
                     // & (0xA0430 >= 0).
@@ -346,14 +344,14 @@ void PaintViewportStatus(HDC hdc) {
                     if (traceActive) {
                         if (app->state.viewDirty != 0) { // 0xA05D1
                             DrawGlyph(app, "camera bone trace mode (release trace button)", hdc, 16,
-                                      xBase + width + 30, hideTop - 22, 0xFF, 0xFF, 0xFF,
+                                      xBase + width + 30, hideTop + 3, 0xFF, 0xFF, 0xFF,
                                       1); // 0x42C5A7
                             DrawGlyph(app, "camera bone trace mode (release trace button)", hdc, 16,
                                       xBase + width + 29, hideTop - 23, 0xFF, 0x32, 0x32,
                                       1); // 0x42C5CE
                         } else {
                             DrawGlyph(app, "camera bone trace mode", hdc, 16, xBase + width + 30,
-                                      hideTop - 22, 0xFF, 0xFF, 0xFF, 1); // 0x42C5E9
+                                      hideTop + 3, 0xFF, 0xFF, 0xFF, 1); // 0x42C5E9
                         }
                     }
                 }
@@ -364,7 +362,7 @@ void PaintViewportStatus(HDC hdc) {
             return;
         }
         if (playing) {
-            DrawGlyph(app, kJpPlaying, hdc, 20, xBase + 10, hideTop - 22, 0xFF, 0xFF, 0xFF,
+            DrawGlyph(app, kJpPlaying, hdc, 20, xBase + 10, hideTop + 3, 0xFF, 0xFF, 0xFF,
                       1); // 0x42C645
         } else {
             mdl::ModelRecord* model = app->SelectedModel();
@@ -377,7 +375,7 @@ void PaintViewportStatus(HDC hdc) {
                     sprintf_s(buffer, 0x100, kJpModelBoneFmt, record.name,
                               record.boneTable[boneIdx].name);
                 }
-                const int width = DrawGlyph(app, buffer, hdc, 16, xBase + 10, hideTop - 20, 0xFF,
+                const int width = DrawGlyph(app, buffer, hdc, 16, xBase + 10, hideTop + 5, 0xFF,
                                             0xFF, 0xFF, 1); // 0x42C6F4
                 const std::int32_t traceTarget = app->CameraParentModel();
                 const bool traceActive = (app->state.followCameraEnabled != 0) &
@@ -386,12 +384,12 @@ void PaintViewportStatus(HDC hdc) {
                 if (traceActive) {
                     if (app->state.viewDirty != 0) { // 0xA05D1
                         DrawGlyph(app, kJpCameraFollowModeHint, hdc, 16, xBase + width + 30,
-                                  hideTop - 20, 0xFF, 0xFF, 0xFF, 1); // 0x42C756
+                                  hideTop + 5, 0xFF, 0xFF, 0xFF, 1); // 0x42C756
                         DrawGlyph(app, kJpCameraFollowModeHint, hdc, 16, xBase + width + 29,
                                   hideTop - 21, 0xFF, 0x32, 0x32, 1); // 0x42C77D
                     } else {
                         DrawGlyph(app, kJpCameraFollowMode, hdc, 16, xBase + width + 30,
-                                  hideTop - 20, 0xFF, 0xFF, 0xFF, 1); // 0x42C798
+                                  hideTop + 5, 0xFF, 0xFF, 0xFF, 1); // 0x42C798
                     }
                 }
             }
