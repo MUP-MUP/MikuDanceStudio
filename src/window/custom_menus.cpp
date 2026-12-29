@@ -1023,7 +1023,7 @@ bool ShowThinDialog(MMDApp& app, ThinDialogState& state) {
         wc.hInstance = instance;
         wc.lpszClassName = L"MdsThinKeysDialog";
         wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(IDC_ARROW));
         if (!RegisterClassW(&wc))
             return false;
         registered = true;
