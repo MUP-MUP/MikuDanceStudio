@@ -421,7 +421,7 @@ void FinishLipSync(MMDApp& app, mdl::ModelRecord& model, int frame) {
     PanelPaint(&app);
     if (app.WaveEnabled()) {
         TimelineDrawTicks(app.state.timelineStartFrame, app.SidebarWidth());
-        const RECT area{kTimelinePanelLeft, 95, app.SidebarWidth() - 3, kTimelinePanelTop + 1};
+        const RECT area{kTimelinePanelLeft, 95, app.SidebarWidth() - 3, TimelinePanelTop() + 1};
         InvalidateRect(app.MainWindow(), &area, FALSE);
     }
     if (app.AviBackgroundEnabled() == 1)

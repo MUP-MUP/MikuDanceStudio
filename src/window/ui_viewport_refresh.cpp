@@ -96,7 +96,7 @@ void RefreshMainWindowViewport(MMDApp* app) {
     // timeline, between the 25px status bar and 32px readout bar.
     const int originY = TimelineOriginY();
     const int availableHeight = std::max(50, originY - 57);
-    const int availableWidth = std::max(50, view.right - 18);
+    const int availableWidth = std::max(50, static_cast<int>(view.right) - 18);
     const int fittedWidth = availableHeight * renderWidth / renderHeight;
 
     if (availableWidth >= fittedWidth) {

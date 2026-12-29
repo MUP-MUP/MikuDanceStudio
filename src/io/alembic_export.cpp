@@ -110,7 +110,6 @@ bool BuildModel(ExportModel& out, OObject parent, const TimeSamplingPtr& timeSam
     OXform xform(parent, unique, timeSampling);
     out.mesh = OPolyMesh(xform, unique + "_mesh", timeSampling);
     auto schema = out.mesh.getSchema();
-    schema.setTopologyVariance(kConstantTopology);
     out.uvs = OV2fGeomParam(schema, "uv", true, kFacevaryingScope, 1, timeSampling);
     out.normals = ON3fGeomParam(schema, "N", false, kVertexScope, 1, timeSampling);
     out.colors = OC3fGeomParam(schema, "color", true, kFacevaryingScope, 1, timeSampling);
@@ -175,7 +174,7 @@ bool WriteSample(MMDApp& app, ExportModel& entry, float scale) {
         return false;
 
     std::vector<Imath::V3f> points(count);
-    std::vector<Imath::N3f> normalValues(count);
+    std::vector<Alembic::Abc::N3f> normalValues(count);
     std::vector<Imath::V2f> uvValues(count);
     for (std::uint32_t i = 0; i < count; ++i) {
         points[i] = {positions[i * 3] * scale, positions[i * 3 + 1] * scale,
@@ -184,7 +183,7 @@ bool WriteSample(MMDApp& app, ExportModel& entry, float scale) {
         const float length = normal.length();
         if (length > 1e-8f)
             normal /= length;
-        normalValues[i] = Imath::N3f(normal.x, normal.y, normal.z);
+        normalValues[i] = Alembic::Abc::N3f(normal.x, normal.y, normal.z);
         uvValues[i] = {uvs[i * 2], 1.0f - uvs[i * 2 + 1]};
     }
 
