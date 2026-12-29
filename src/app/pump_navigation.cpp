@@ -419,7 +419,7 @@ bool ConsumeIndustryViewportNavigation(MMDApp* app) {
     if (dx != 0 || dy != 0) {
         if (nav.mode == NavMode::Orbit) {
             const auto before = NavRotation(*app);
-            constexpr float kOrbit = 0.01f;
+            constexpr float kOrbit = 0.0065f;
             app->CameraYaw() = static_cast<float>(app->CameraYaw() - dx * kOrbit);
             app->CameraPitch() = static_cast<float>(app->CameraPitch() - dy * kOrbit);
             const auto after = NavRotation(*app);
