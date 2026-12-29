@@ -9,6 +9,8 @@
 #include <cstring>
 #include <cwchar>
 #include <memory>
+#include <string>
+#include <unordered_map>
 #include <vector>
 #include <cmath>
 
@@ -96,6 +98,13 @@ struct FreeText {
     void operator()(wchar_t* text) const noexcept { ::operator delete(text); }
 };
 using PmxText = std::unique_ptr<wchar_t[], FreeText>;
+
+// Material names are not stored in the ABI-fixed material record; retain
+// the PMX Japanese names here keyed by model record for Alembic export.
+std::unordered_map<const mdl::ModelRecord*, std::vector<std::wstring>>& MaterialNames() {
+    static std::unordered_map<const mdl::ModelRecord*, std::vector<std::wstring>> names;
+    return names;
+}
 
 using model_load::ModelFile;
 
@@ -366,6 +375,7 @@ void ReadPmxMaterials(ModelFile& file, mdl::ModelRecord& model, D3DRenderer* ren
     mdl::ModelMaterialRecord*& materials = model.materials;
     auto remaining = model.indexCount;
     file.Require(model.materialCount, 84 + 2 * model.pmxTextureIndexSize);
+    std::vector<std::wstring> materialNames;
     if (matCount != 0) {
         materials = AllocateArray<mdl::ModelMaterialRecord>(matCount);
         const int texIdxSize = model.pmxTextureIndexSize;
@@ -377,9 +387,11 @@ void ReadPmxMaterials(ModelFile& file, mdl::ModelRecord& model, D3DRenderer* ren
             path[0] = L'\0';
             return false;
         };
+        materialNames.reserve(static_cast<std::size_t>(matCount));
         for (std::int32_t i = 0; i < matCount; ++i) {
             mdl::ModelMaterialRecord& mat = materials[i];
-            file.Skip(TextLength(file));
+            const PmxText nameJp = ReadTextPayload(file, TextLength(file));
+            materialNames.emplace_back(nameJp ? nameJp.get() : L"");
             file.Skip(TextLength(file));
             model_load::ReadMaterialColors(file, mat, model_load::MaterialFormat::pmx);
             file.ReadBytes(&mat.flags, 1);
@@ -418,6 +430,8 @@ void ReadPmxMaterials(ModelFile& file, mdl::ModelRecord& model, D3DRenderer* ren
             model.pmxVertices[v].materialIndex = vertMat[v];
     }
 
+    if (matCount != 0)
+        MaterialNames()[&model] = std::move(materialNames);
     TracePmxOffset(file, "materials-end", matCount, static_cast<int>(texCount));
 }
 
@@ -912,6 +926,18 @@ bool LoadPMX(mdl::ModelRecord* modelRecord, D3DRenderer* renderer, std::uint8_t 
     return false;
 } catch (const std::bad_alloc&) {
     return false;
+}
+
+bool ModelMaterialName(const mdl::ModelRecord* model, std::uint32_t index, wchar_t* out,
+                       std::size_t capacity) {
+    if (!model || !out || capacity == 0)
+        return false;
+    const auto found = MaterialNames().find(model);
+    if (found == MaterialNames().end() || index >= found->second.size() ||
+        found->second[index].empty())
+        return false;
+    wcsncpy_s(out, capacity, found->second[index].c_str(), _TRUNCATE);
+    return out[0] != L'\0';
 }
 
 } // namespace mikudancestudio

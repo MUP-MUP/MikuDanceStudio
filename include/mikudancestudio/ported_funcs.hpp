@@ -16,6 +16,7 @@
 #include "mikudancestudio/charset_conv.hpp"
 #include "mikudancestudio/frame_edit.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 
@@ -157,6 +158,9 @@ const float* SkinnedModelPositions(const mdl::ModelRecord* model, std::uint32_t&
 bool SkinnedModelVertexData(const mdl::ModelRecord* model, const float*& positions,
                             const float*& normals, const float*& uvs, std::uint32_t& count);
 void ExportAlembic(MMDApp* app);
+// PMX material name retained in a side table at load (records are ABI-fixed).
+bool ModelMaterialName(const mdl::ModelRecord* model, std::uint32_t index, wchar_t* out,
+                       std::size_t capacity);
 void CreateRigidBody(PhysicsScene* scene, RigidBodyCreationResult& out, int shape, float sx,
                      float sy, float sz, const float* matrix, int mode, float mass, float dampLin,
                      float dampRot, float restitution, float friction, char group,

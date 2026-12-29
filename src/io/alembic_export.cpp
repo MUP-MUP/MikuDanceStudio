@@ -1,8 +1,9 @@
 // Alembic (.abc, Ogawa) export of deformed model meshes for Blender.
 //
-// Structure: one OXform per model containing one OPolyMesh with constant
-// topology, per-material FaceSets (material_NN), face-varying UVs and
-// vertex colors (material diffuse), vertex normals. Models only; no
+// Structure: one OXform per model containing one OPolyMesh per material
+// (material_NN_<name>, compact remapped vertices, constant topology),
+// face-varying UVs and vertex colors (material diffuse), vertex normals.
+// Models only; no
 // camera or accessories. Coordinates are converted from MMD left-handed
 // Y-up to Alembic right-handed Y-up: (x, y, -z), reversed winding,
 // UV v flipped. Scale is raw MMD units times a user factor (default 1).
@@ -79,18 +80,35 @@ std::string ModelName(const mdl::ModelRecord& model, int slot) {
     return SanitizeName(name, fallback);
 }
 
-struct ExportModel {
-    mdl::ModelRecord* model = nullptr;
+struct ExportPart {
     OPolyMesh mesh;
     OV2fGeomParam uvs;
     ON3fGeomParam normals;
     OC3fGeomParam colors;
+    std::vector<std::uint32_t> vertexMap; // compact index -> model vertex
     std::vector<std::int32_t> faceCounts;
     std::vector<std::int32_t> faceIndices;
     std::vector<std::uint32_t> uvIndices;
     std::vector<std::uint32_t> colorIndices;
-    std::vector<Imath::C3f> colorValues;
+    Imath::C3f color{1.0f, 1.0f, 1.0f};
 };
+
+struct ExportModel {
+    mdl::ModelRecord* model = nullptr;
+    std::vector<ExportPart> parts;
+};
+
+std::string MaterialObjectName(const mdl::ModelRecord& model, std::uint32_t index) {
+    char prefix[32];
+    std::snprintf(prefix, sizeof(prefix), "material_%02u", index);
+    wchar_t wide[256]{};
+    if (ModelMaterialName(&model, index, wide, _countof(wide))) {
+        const std::string name = SanitizeName(WideToUtf8(wide), "");
+        if (!name.empty())
+            return std::string(prefix) + "_" + name;
+    }
+    return prefix;
+}
 
 bool BuildModel(ExportModel& out, OObject parent, const TimeSamplingPtr& timeSampling, int slot,
                 std::vector<std::string>& usedNames) {
@@ -108,57 +126,70 @@ bool BuildModel(ExportModel& out, OObject parent, const TimeSamplingPtr& timeSam
     usedNames.push_back(unique);
 
     OXform xform(parent, unique, timeSampling);
-    out.mesh = OPolyMesh(xform, unique + "_mesh", timeSampling);
-    auto schema = out.mesh.getSchema();
-    out.uvs = OV2fGeomParam(schema, "uv", true, kFacevaryingScope, 1, timeSampling);
-    out.normals = ON3fGeomParam(schema, "N", false, kVertexScope, 1, timeSampling);
-    out.colors = OC3fGeomParam(schema, "color", true, kFacevaryingScope, 1, timeSampling);
-
     const std::uint32_t indexCount = model->indexCount;
-    out.faceCounts.assign(indexCount / 3, 3);
-    out.faceIndices.resize(indexCount);
-    out.uvIndices.resize(indexCount);
-    out.colorIndices.resize(indexCount);
-    for (std::uint32_t i = 0; i + 2 < indexCount; i += 3) {
-        // Reverse winding for the handedness conversion.
-        out.faceIndices[i] = model->indices[i];
-        out.faceIndices[i + 1] = model->indices[i + 2];
-        out.faceIndices[i + 2] = model->indices[i + 1];
-        for (int corner = 0; corner < 3; ++corner)
-            out.uvIndices[i + corner] = static_cast<std::uint32_t>(out.faceIndices[i + corner]);
-    }
 
-    // Material ranges split the index list; one FaceSet and one diffuse
-    // color per material.
+    // One mesh object per material range, with compact remapped vertices.
     std::uint32_t offset = 0;
-    for (std::uint32_t m = 0; m < model->materialCount; ++m) {
-        const auto& material = model->materials[m];
-        const std::uint32_t count =
-            material.faceVertexCount > 0
-                ? static_cast<std::uint32_t>(material.faceVertexCount)
-                : 0;
-        const std::uint32_t end = offset + count <= indexCount ? offset + count : indexCount;
-        out.colorValues.emplace_back(material.diffuse[0], material.diffuse[1],
-                                     material.diffuse[2]);
-        for (std::uint32_t i = offset; i < end; ++i)
-            out.colorIndices[i] = m;
+    for (std::uint32_t m = 0;; ++m) {
+        std::uint32_t end = indexCount;
+        Imath::C3f color(1.0f, 1.0f, 1.0f);
+        if (m < model->materialCount) {
+            const auto& material = model->materials[m];
+            const std::uint32_t count =
+                material.faceVertexCount > 0
+                    ? static_cast<std::uint32_t>(material.faceVertexCount)
+                    : 0;
+            end = offset + count <= indexCount ? offset + count : indexCount;
+            color = {material.diffuse[0], material.diffuse[1], material.diffuse[2]};
+        }
         if (end > offset) {
-            char faceSetName[32];
-            std::snprintf(faceSetName, sizeof(faceSetName), "material_%02u", m);
-            auto faceSet = schema.createFaceSet(faceSetName);
-            std::vector<std::int32_t> faces;
-            for (std::uint32_t f = offset / 3; f < end / 3; ++f)
-                faces.push_back(static_cast<std::int32_t>(f));
-            OFaceSetSchema::Sample sample(Int32ArraySample(faces.data(), faces.size()));
-            faceSet.getSchema().set(sample);
+            ExportPart part;
+            part.color = color;
+            const std::string partName = MaterialObjectName(*model, m);
+            part.mesh = OPolyMesh(xform, partName, timeSampling);
+            auto schema = part.mesh.getSchema();
+            part.uvs = OV2fGeomParam(schema, "uv", true, kFacevaryingScope, 1, timeSampling);
+            part.normals = ON3fGeomParam(schema, "N", false, kVertexScope, 1, timeSampling);
+            part.colors = OC3fGeomParam(schema, "color", true, kFacevaryingScope, 1, timeSampling);
+
+            std::vector<std::int32_t> remap(model->vertexCount, -1);
+            const std::uint32_t partIndices = end - offset;
+            part.faceCounts.assign(partIndices / 3, 3);
+            part.faceIndices.resize(partIndices);
+            part.uvIndices.resize(partIndices);
+            part.colorIndices.assign(partIndices, 0);
+            for (std::uint32_t i = 0; i + 2 < partIndices; i += 3) {
+                // Reverse winding for the handedness conversion.
+                const std::uint32_t corners[3] = {
+                    static_cast<std::uint32_t>(model->indices[offset + i]),
+                    static_cast<std::uint32_t>(model->indices[offset + i + 2]),
+                    static_cast<std::uint32_t>(model->indices[offset + i + 1])};
+                for (int corner = 0; corner < 3; ++corner) {
+                    const std::uint32_t source = corners[corner];
+                    std::int32_t& mapped = remap[source];
+                    if (mapped < 0) {
+                        mapped = static_cast<std::int32_t>(part.vertexMap.size());
+                        part.vertexMap.push_back(source);
+                    }
+                    part.faceIndices[i + corner] = mapped;
+                    part.uvIndices[i + corner] = static_cast<std::uint32_t>(mapped);
+                }
+            }
+            // Keep a FaceSet so Blender also gets a material slot.
+            auto faceSet = schema.createFaceSet(partName);
+            std::vector<std::int32_t> faces(partIndices / 3);
+            for (std::size_t f = 0; f < faces.size(); ++f)
+                faces[f] = static_cast<std::int32_t>(f);
+            OFaceSetSchema::Sample faceSetSample(
+                Int32ArraySample(faces.data(), faces.size()));
+            faceSet.getSchema().set(faceSetSample);
+            out.parts.push_back(std::move(part));
         }
         offset = end;
         if (offset >= indexCount)
             break;
     }
-    if (out.colorValues.empty())
-        out.colorValues.emplace_back(1.0f, 1.0f, 1.0f);
-    return true;
+    return !out.parts.empty();
 }
 
 bool WriteSample(MMDApp& app, ExportModel& entry, float scale) {
@@ -187,25 +218,38 @@ bool WriteSample(MMDApp& app, ExportModel& entry, float scale) {
         uvValues[i] = {uvs[i * 2], 1.0f - uvs[i * 2 + 1]};
     }
 
-    OPolyMeshSchema::Sample sample;
-    sample.setPositions(P3fArraySample(points.data(), points.size()));
-    sample.setFaceCounts(Int32ArraySample(entry.faceCounts.data(), entry.faceCounts.size()));
-    sample.setFaceIndices(Int32ArraySample(entry.faceIndices.data(), entry.faceIndices.size()));
-    entry.mesh.getSchema().set(sample);
+    for (auto& part : entry.parts) {
+        std::vector<Imath::V3f> partPoints;
+        std::vector<Alembic::Abc::N3f> partNormals;
+        std::vector<Imath::V2f> partUvs;
+        partPoints.reserve(part.vertexMap.size());
+        partNormals.reserve(part.vertexMap.size());
+        partUvs.reserve(part.vertexMap.size());
+        for (const std::uint32_t source : part.vertexMap) {
+            partPoints.push_back(points[source]);
+            partNormals.push_back(normalValues[source]);
+            partUvs.push_back(uvValues[source]);
+        }
+        OPolyMeshSchema::Sample sample;
+        sample.setPositions(P3fArraySample(partPoints.data(), partPoints.size()));
+        sample.setFaceCounts(Int32ArraySample(part.faceCounts.data(), part.faceCounts.size()));
+        sample.setFaceIndices(
+            Int32ArraySample(part.faceIndices.data(), part.faceIndices.size()));
+        part.mesh.getSchema().set(sample);
 
-    OV2fGeomParam::Sample uvSample(V2fArraySample(uvValues.data(), uvValues.size()),
-                                   UInt32ArraySample(entry.uvIndices.data(),
-                                                     entry.uvIndices.size()),
-                                   kFacevaryingScope);
-    entry.uvs.set(uvSample);
-    ON3fGeomParam::Sample normalSample(N3fArraySample(normalValues.data(), normalValues.size()),
-                                       kVertexScope);
-    entry.normals.set(normalSample);
-    OC3fGeomParam::Sample colorSample(
-        C3fArraySample(entry.colorValues.data(), entry.colorValues.size()),
-        UInt32ArraySample(entry.colorIndices.data(), entry.colorIndices.size()),
-        kFacevaryingScope);
-    entry.colors.set(colorSample);
+        OV2fGeomParam::Sample uvSample(
+            V2fArraySample(partUvs.data(), partUvs.size()),
+            UInt32ArraySample(part.uvIndices.data(), part.uvIndices.size()), kFacevaryingScope);
+        part.uvs.set(uvSample);
+        ON3fGeomParam::Sample normalSample(
+            N3fArraySample(partNormals.data(), partNormals.size()), kVertexScope);
+        part.normals.set(normalSample);
+        OC3fGeomParam::Sample colorSample(
+            C3fArraySample(&part.color, 1),
+            UInt32ArraySample(part.colorIndices.data(), part.colorIndices.size()),
+            kFacevaryingScope);
+        part.colors.set(colorSample);
+    }
     return true;
 }
 
@@ -407,6 +451,11 @@ void ExportAlembic(MMDApp* app) {
             if (model)
                 InitModelTrackCursors(model, app->PlaybackCursorSeconds(), mode);
         PlaybackPoseAdvance(app, 0);
+        // Evaluate the start pose and sync kinematic bodies before the
+        // physics reset/settle so rigid bodies reset onto the posed model,
+        // not the previous editor pose.
+        EvaluateModelPoses(*app, false, mode);
+        SyncKinematicBodies(*app);
         app->PhysicsResetPending() = 1;
         g_CatchupDtBudget = kPhysicsStep;
         PhysicsFrame(app, 0);
