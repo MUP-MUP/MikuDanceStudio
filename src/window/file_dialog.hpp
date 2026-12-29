@@ -24,7 +24,8 @@ enum class Output {
     Pose,
     Motion,
     Video,
-    Picture
+    Picture,
+    Alembic
 };
 
 enum class FolderPolicy {
