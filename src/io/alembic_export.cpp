@@ -96,6 +96,12 @@ struct ExportPart {
     Imath::C3f color{1.0f, 1.0f, 1.0f};
 };
 
+struct AttrOptions {
+    bool uv = true;
+    bool normals = true;
+    bool colors = true;
+};
+
 struct ExportModel {
     mdl::ModelRecord* model = nullptr;
     std::vector<ExportPart> parts;
@@ -114,7 +120,7 @@ std::string MaterialObjectName(const mdl::ModelRecord& model, std::uint32_t inde
 }
 
 bool BuildModel(ExportModel& out, OObject parent, const TimeSamplingPtr& timeSampling, int slot,
-                std::vector<std::string>& usedNames) {
+                std::vector<std::string>& usedNames, const AttrOptions& attrs) {
     auto* model = out.model;
     std::string name = ModelName(*model, slot);
     std::string unique = name;
@@ -155,9 +161,12 @@ bool BuildModel(ExportModel& out, OObject parent, const TimeSamplingPtr& timeSam
             OXform partXform(xform, partName, timeSampling);
             part.mesh = OPolyMesh(partXform, partName, timeSampling);
             auto schema = part.mesh.getSchema();
-            part.uvs = OV2fGeomParam(schema, "uv", true, kFacevaryingScope, 1, timeSampling);
-            part.normals = ON3fGeomParam(schema, "N", false, kVertexScope, 1, timeSampling);
-            part.colors = OC3fGeomParam(schema, "color", true, kFacevaryingScope, 1, timeSampling);
+            if (attrs.uv)
+                part.uvs = OV2fGeomParam(schema, "uv", true, kFacevaryingScope, 1, timeSampling);
+            if (attrs.normals)
+                part.normals = ON3fGeomParam(schema, "N", false, kVertexScope, 1, timeSampling);
+            if (attrs.colors)
+                part.colors = OC3fGeomParam(schema, "color", true, kFacevaryingScope, 1, timeSampling);
 
             std::vector<std::int32_t> remap(model->vertexCount, -1);
             const std::uint32_t partIndices = end - offset;
@@ -199,7 +208,7 @@ bool BuildModel(ExportModel& out, OObject parent, const TimeSamplingPtr& timeSam
     return !out.parts.empty();
 }
 
-bool WriteSample(MMDApp& app, ExportModel& entry, float scale) {
+bool WriteSample(MMDApp& app, ExportModel& entry, float scale, const AttrOptions& attrs) {
     auto* model = entry.model;
     model->loadComplete = 1; // export even if a display key hid the model
     static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -244,18 +253,25 @@ bool WriteSample(MMDApp& app, ExportModel& entry, float scale) {
             Int32ArraySample(part.faceIndices.data(), part.faceIndices.size()));
         part.mesh.getSchema().set(sample);
 
-        OV2fGeomParam::Sample uvSample(
-            V2fArraySample(partUvs.data(), partUvs.size()),
-            UInt32ArraySample(part.uvIndices.data(), part.uvIndices.size()), kFacevaryingScope);
-        part.uvs.set(uvSample);
-        ON3fGeomParam::Sample normalSample(
-            N3fArraySample(partNormals.data(), partNormals.size()), kVertexScope);
-        part.normals.set(normalSample);
-        OC3fGeomParam::Sample colorSample(
-            C3fArraySample(&part.color, 1),
-            UInt32ArraySample(part.colorIndices.data(), part.colorIndices.size()),
-            kFacevaryingScope);
-        part.colors.set(colorSample);
+        if (attrs.uv) {
+            OV2fGeomParam::Sample uvSample(
+                V2fArraySample(partUvs.data(), partUvs.size()),
+                UInt32ArraySample(part.uvIndices.data(), part.uvIndices.size()),
+                kFacevaryingScope);
+            part.uvs.set(uvSample);
+        }
+        if (attrs.normals) {
+            ON3fGeomParam::Sample normalSample(
+                N3fArraySample(partNormals.data(), partNormals.size()), kVertexScope);
+            part.normals.set(normalSample);
+        }
+        if (attrs.colors) {
+            OC3fGeomParam::Sample colorSample(
+                C3fArraySample(&part.color, 1),
+                UInt32ArraySample(part.colorIndices.data(), part.colorIndices.size()),
+                kFacevaryingScope);
+            part.colors.set(colorSample);
+        }
     }
     return true;
 }
@@ -266,6 +282,7 @@ struct RangeRequest {
     int startFrame = 0;
     int endFrame = 300;
     float scale = 1.0f;
+    AttrOptions attrs;
     bool accepted = false;
 };
 
@@ -280,6 +297,9 @@ INT_PTR CALLBACK RangeDlgProc(HWND dialog, UINT message, WPARAM wParam, LPARAM l
         wchar_t scale[32];
         swprintf_s(scale, L"%g", static_cast<double>(request->scale));
         SetDlgItemTextW(dialog, 103, scale);
+        CheckDlgButton(dialog, 104, request->attrs.uv ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dialog, 105, request->attrs.normals ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dialog, 106, request->attrs.colors ? BST_CHECKED : BST_UNCHECKED);
         return TRUE;
     }
     case WM_COMMAND:
@@ -298,6 +318,9 @@ INT_PTR CALLBACK RangeDlgProc(HWND dialog, UINT message, WPARAM wParam, LPARAM l
             request->startFrame = start;
             request->endFrame = end;
             request->scale = value;
+            request->attrs.uv = IsDlgButtonChecked(dialog, 104) == BST_CHECKED;
+            request->attrs.normals = IsDlgButtonChecked(dialog, 105) == BST_CHECKED;
+            request->attrs.colors = IsDlgButtonChecked(dialog, 106) == BST_CHECKED;
             request->accepted = true;
             EndDialog(dialog, IDOK);
             return TRUE;
@@ -344,11 +367,11 @@ bool AskRange(HWND owner, RangeRequest& request) {
     std::vector<BYTE> buffer;
     DLGTEMPLATE dialog{};
     dialog.style = DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU;
-    dialog.cdit = 8;
+    dialog.cdit = 11;
     dialog.x = 0;
     dialog.y = 0;
     dialog.cx = 170;
-    dialog.cy = 92;
+    dialog.cy = 122;
     const auto* bytes = reinterpret_cast<const BYTE*>(&dialog);
     buffer.insert(buffer.end(), bytes, bytes + sizeof(dialog));
     WORD menu = 0, windowClass = 0;
@@ -368,8 +391,12 @@ bool AskRange(HWND owner, RangeRequest& request) {
     AddControl(buffer, WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL, 80, 28, 70, 14, 102, L"EDIT", L"");
     AddControl(buffer, SS_LEFT, 10, 50, 60, 12, 0xFFFF, L"STATIC", L"Scale");
     AddControl(buffer, WS_BORDER | ES_AUTOHSCROLL, 80, 48, 70, 14, 103, L"EDIT", L"");
-    AddControl(buffer, BS_DEFPUSHBUTTON, 40, 70, 50, 14, IDOK, L"BUTTON", L"Export");
-    AddControl(buffer, BS_PUSHBUTTON, 100, 70, 50, 14, IDCANCEL, L"BUTTON", L"Cancel");
+    AddControl(buffer, BS_AUTOCHECKBOX | WS_TABSTOP, 10, 70, 45, 12, 104, L"BUTTON", L"UV");
+    AddControl(buffer, BS_AUTOCHECKBOX | WS_TABSTOP, 60, 70, 50, 12, 105, L"BUTTON", L"\u6cd5\u7dda");
+    AddControl(buffer, BS_AUTOCHECKBOX | WS_TABSTOP, 115, 70, 55, 12, 106, L"BUTTON",
+               L"\u9802\u70b9\u30ab\u30e9\u30fc");
+    AddControl(buffer, BS_DEFPUSHBUTTON, 40, 100, 50, 14, IDOK, L"BUTTON", L"Export");
+    AddControl(buffer, BS_PUSHBUTTON, 100, 100, 50, 14, IDCANCEL, L"BUTTON", L"Cancel");
 
     const INT_PTR result = DialogBoxIndirectParamW(
         GetModuleHandleW(nullptr), reinterpret_cast<DLGTEMPLATE*>(buffer.data()), owner,
@@ -448,7 +475,8 @@ void ExportAlembic(MMDApp* app) {
         std::vector<std::string> usedNames;
         for (std::size_t i = 0; i < models.size(); ++i) {
             entries[i].model = models[i];
-            BuildModel(entries[i], archive.getTop(), timeSampling, static_cast<int>(i), usedNames);
+            BuildModel(entries[i], archive.getTop(), timeSampling, static_cast<int>(i), usedNames,
+                       request.attrs);
         }
 
         // Respect the editor physics mode, except the playback option
@@ -516,7 +544,7 @@ void ExportAlembic(MMDApp* app) {
             }
             if (frame >= request.startFrame) {
                 for (auto& entry : entries)
-                    ok = WriteSample(*app, entry, request.scale) && ok;
+                    ok = WriteSample(*app, entry, request.scale, request.attrs) && ok;
             }
             if (CancelRequested(escWasDown)) {
                 cancelled = true;
