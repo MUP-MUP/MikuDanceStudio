@@ -247,6 +247,9 @@ bool ChooseOutput(MMDApp& app, Output output, Path& path) {
     case Output::Video:
         return save(Type::Project, {L"AVI files(*.avi)\0*.avi\0All Files(*.*)\0*.*\0", L"avi",
                                     english ? L"output AVI file" : L"AVI出力"});
+    case Output::Alembic:
+        return save(Type::Project, {L"Alembic files(*.abc)\0*.abc\0All Files(*.*)\0*.*\0",
+                                    L"abc", english ? L"export Alembic file" : L"Alembic\u66f8\u304d\u51fa\u3057"});
     case Output::Picture:
         return save(Type::Project, {english ? kFilterPicEn : kFilterPicJp, L"bmp",
                                     english ? L"render to picture file" : L"画像ファイル出力"});
