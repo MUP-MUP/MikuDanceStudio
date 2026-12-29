@@ -226,7 +226,7 @@ void HandleWindowSize(MMDApp* app) {
     const HWND hwnd = app->MainWindow();
     if (!hwnd)
         return;
-    LimitWindowSize(hwnd);
+    // LimitWindowSize removed: allow maximizing on 4K displays.
     RECT client{};
     GetClientRect(hwnd, &client);
     ResizeSidebar(*app, client.right);
