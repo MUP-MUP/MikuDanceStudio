@@ -47,7 +47,7 @@ int main() {
     auto* record = model.get();
     omp_set_dynamic(0);
     omp_set_num_threads(1);
-    SkinPmd(record, distance, serialEdge.data(), serial.data());
+    SkinPmd(record, distance, false, serialEdge.data(), serial.data());
     for (int i = 0; i < count; ++i) {
         const float w = source[i].weightPercent * 0.009999999776482582f;
         const float other = 1.0f - w;
@@ -82,7 +82,7 @@ int main() {
     for (int repeat = 0; repeat < 8; ++repeat) {
         std::memset(parallel.data(), 0xCD, parallel.size() * sizeof(parallel[0]));
         parallelEdge = initialEdge;
-        SkinPmd(record, distance, parallelEdge.data(), parallel.data());
+        SkinPmd(record, distance, true, parallelEdge.data(), parallel.data());
         if (std::memcmp(serial.data(), parallel.data(), serial.size() * sizeof(serial[0])) ||
             std::memcmp(serialEdge.data(), parallelEdge.data(),
                         serialEdge.size() * sizeof(serialEdge[0])))

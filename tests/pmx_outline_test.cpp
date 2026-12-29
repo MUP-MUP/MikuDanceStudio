@@ -76,7 +76,7 @@ int main() {
                 _controlfp(precision53 ? _PC_53 : _PC_24, _MCW_PC);
             }
 #endif
-            SkinPmx<0>(model.get(), value(0x3D1D97F6), true, edge.data(), main.data());
+            SkinPmx<0>(model.get(), value(0x3D1D97F6), true, false, edge.data(), main.data());
 #if defined(_M_IX86)
 #pragma omp parallel
             _controlfp(saved[omp_get_thread_num()], _MCW_PC);
