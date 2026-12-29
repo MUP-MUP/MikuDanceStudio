@@ -38,6 +38,7 @@
 #include <cstdio>
 
 #include "mikudancestudio/bottom_panel_layout.hpp"
+#include "mikudancestudio/timeline_selection_grid.hpp"
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/accessory_layout.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
@@ -74,6 +75,7 @@ void PaintTimelinePanelBackground(HDC hdc) {
                   &rc); // 0x42CEC5 (this+0xA06B8)
     const std::int32_t bottom = rc.bottom;
     const std::int32_t side = app->SidebarWidth();
+    const std::int32_t top = TimelineOriginY();
     const COLORREF colA = app->ThemeColor(UiThemeColor::ControlLight);
     const COLORREF colB = app->ThemeColor(UiThemeColor::ControlDark);
 
@@ -82,13 +84,13 @@ void PaintTimelinePanelBackground(HDC hdc) {
     // fstp dword; the fld/fstp pair is register shuffling only).
     float t = static_cast<float>(-45.0 / ((50.0 - static_cast<double>(bottom)) - 161.0));
     std::uint32_t lerp = ColorLerp(colA, colB, t);            // 0x42CEFD (0x40AD00)
-    FillPanelBottom(hdc, 3, 50, side - 3, 95, colA, lerp, 1); // 0x42CF1F (0x40DF10)
+    FillPanelBottom(hdc, 3, top + 50, side - 3, top + 95, colA, lerp, 1); // 0x42CF1F (0x40DF10)
 
     // Row 2 (0x42CF24..0x42CF78): t2 = ((50.0-bottom)-228.0)/((50.0-bottom)-161.0).
     t = static_cast<float>(((50.0 - static_cast<double>(bottom)) - 228.0) /
                            ((50.0 - static_cast<double>(bottom)) - 161.0));
     const std::uint32_t lerp2 = ColorLerp(colA, colB, t);         // 0x42CF5E
-    FillPanelBottom(hdc, 3, 95, 6, bottom - 228, lerp, lerp2, 1); // 0x42CF78
+    FillPanelBottom(hdc, 3, top + 95, 6, bottom - 228, lerp, lerp2, 1); // 0x42CF78
 
     // Row 3 (0x42CF7D..0x42CFF6): the span (50.0-bottom)-161.0 (original
     // decompiler name v30) is kept as a
@@ -99,7 +101,7 @@ void PaintTimelinePanelBackground(HDC hdc) {
         ColorLerp(colA, colB, static_cast<float>(-111.0 / row3Span)); // 0x42CFB5
     const std::uint32_t lerpNeg94 =
         ColorLerp(colA, colB, static_cast<float>(-94.0 / row3Span));               // 0x42CFD5
-    FillPanelBottom(hdc, side - 19, 144, side - 3, 161, lerpNeg94, lerpNeg111, 1); // 0x42CFF6
+    FillPanelBottom(hdc, side - 19, top + 144, side - 3, top + 161, lerpNeg94, lerpNeg111, 1); // 0x42CFF6
 
     // Row 4 (0x42CFFB..0x42D05C): t4 = ((50.0-bottom)-248.0)/((50.0-bottom)-161.0).
     t = static_cast<float>(((50.0 - static_cast<double>(bottom)) - 248.0) /
@@ -111,7 +113,7 @@ void PaintTimelinePanelBackground(HDC hdc) {
     FillPanelBottom(hdc, 3, bottom - 157, 215, bottom - 3, app->ThemeColorAt(6),
                     app->ThemeColorAt(7),
                     1); // 0x42D089
-    FillPanelBottom(hdc, 3, 3, side - 3, 47, app->ThemeColorAt(4), app->ThemeColorAt(5),
+    FillPanelBottom(hdc, 3, top + 3, side - 3, top + 47, app->ThemeColorAt(4), app->ThemeColorAt(5),
                     1); // 0x42D0B1
     FillPanelBottom(hdc, 218, bottom - 157, 358, bottom - 3, app->ThemeColorAt(8),
                     app->ThemeColorAt(9),
@@ -251,7 +253,7 @@ void PaintViewportStatus(HDC hdc) {
     } else {
         hwnd = reinterpret_cast<HWND>(app->state.hwnd); // 0xA06B8
         GetClientRect(hwnd, &rc);
-        xBase = app->SidebarWidth() + 9;
+        xBase = 0;
     }
     const LONG right = rc.right; // ebp
     const LONG blitX = rc.right; // v26 (BitBlt x base)
