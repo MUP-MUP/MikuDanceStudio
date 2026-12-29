@@ -34,7 +34,6 @@ bool g_cameraPipEnabled = false; // in-memory only (prototype)
 int g_pipPosition = 0; // 0=右下 1=左下 2=右上 3=左上 4=右黒帯 5=左黒帯
 int g_pipSizePercent = 25;
 bool g_pipLoaded = false;
-bool g_boneAnimationDisabled = false;
 HMENU g_oldMenuCopy = nullptr; // オプション > 旧メニュー (copies live under it)
 std::vector<HMENU> g_originalSubmenus; // parallel to copies under g_oldMenuCopy
 std::vector<std::wstring> g_recentScripts;
@@ -571,6 +570,9 @@ void SyncCustomMenuChecks(MMDApp* app) {
             ApplyMenuStates(g_oldMenuCopy, states);
         }
     }
+    if (HWND button = GetDlgItem(app->MainWindow(), panel::kBoneDisableButton))
+        SendMessageW(button, BM_SETCHECK,
+                     BoneAnimationDisabled() ? BST_CHECKED : BST_UNCHECKED, 0);
     if (g_viewMenu) {
         CheckMenuItem(g_viewMenu, MDS_CMD_TOGGLE_CAMERA_PIP,
                       MF_BYCOMMAND | (g_cameraPipEnabled ? MF_CHECKED : MF_UNCHECKED));
@@ -799,20 +801,11 @@ int CameraPipSizePercent() {
     return g_pipSizePercent;
 }
 
-bool BoneAnimationDisabled() {
-    return g_boneAnimationDisabled;
-}
-
-void ResetBoneAnimationDisabled(MMDApp* app) {
-    g_boneAnimationDisabled = false;
-    if (HWND button = GetDlgItem(app->MainWindow(), panel::kBoneDisableButton))
-        SendMessageW(button, BM_SETCHECK, BST_UNCHECKED, 0);
-}
 
 bool HandleCustomMenuCommand(MMDApp* app, int id) {
     if (id == panel::kBoneDisableButton) {
-        g_boneAnimationDisabled = !g_boneAnimationDisabled;
-        if (!g_boneAnimationDisabled) {
+        SetBoneAnimationDisabled(!BoneAnimationDisabled());
+        if (!BoneAnimationDisabled()) {
             // Resync every model to the current frame after the freeze.
             for (int slot = 0; slot < kModelSlotCount; ++slot)
                 if (auto* model = app->ModelSlot(slot))

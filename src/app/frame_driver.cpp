@@ -52,6 +52,13 @@ HRESULT PresentFrame(MMDApp& app, IDirect3DDevice9* device) {
 
     RECT area = app.ViewportRect();
     HWND window = app.ViewportWindow();
+    if (!app.RecordingWindow() && CameraPipEnabled() && CameraPipPosition() >= 4) {
+        RECT client{};
+        if (GetClientRect(window, &client)) {
+            area.left = client.left;
+            area.right = client.right;
+        }
+    }
     if (app.RecordingWindow()) {
         area = {0, 0, app.RenderWidth(), app.RenderHeight()};
         window = app.RecordingWindow();

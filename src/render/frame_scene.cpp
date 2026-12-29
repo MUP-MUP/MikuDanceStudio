@@ -3,6 +3,7 @@
 #include <Windows.h>
 #include <d3d9.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -277,7 +278,7 @@ void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
         pipWidth = 160;
     if (pipWidth > 960)
         pipWidth = 960;
-    const DWORD pipHeight = pipWidth * mainViewport.Height / mainViewport.Width;
+    DWORD pipHeight = pipWidth * mainViewport.Height / mainViewport.Width;
     constexpr DWORD kMargin = 12;
     constexpr DWORD kBorder = 2;
     if (pipHeight + kMargin + kBorder * 2 >= mainViewport.Height)
@@ -304,16 +305,24 @@ void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
         pipX = viewLeft + static_cast<int>(kMargin);
         pipY = viewTop + static_cast<int>(kMargin);
         break;
-    case 4: // 右黒帯: centre in the right letterbox bar if it fits
-        if (client.right - viewRight >= static_cast<int>(pipWidth) + 8)
-            pipX = viewRight + (client.right - viewRight - static_cast<int>(pipWidth)) / 2;
-        break;
-    case 5: // 左黒帯
-        if (viewLeft - client.left >= static_cast<int>(pipWidth) + 8)
-            pipX = client.left + (viewLeft - client.left - static_cast<int>(pipWidth)) / 2;
-        else
+    case 4: // 右黒帯: shrink to the bar width instead of falling back
+    case 5: { // 左黒帯
+        const bool rightBar = CameraPipPosition() == 4;
+        const int barLeft = rightBar ? viewRight : client.left;
+        const int barRight = rightBar ? client.right : viewLeft;
+        const int barWidth = barRight - barLeft;
+        if (barWidth >= 168) {
+            if (static_cast<int>(pipWidth) > barWidth - 8) {
+                pipWidth = static_cast<DWORD>(barWidth - 8);
+                pipHeight = pipWidth * mainViewport.Height / mainViewport.Width;
+                pipY = viewBottom - static_cast<int>(kMargin) - static_cast<int>(pipHeight);
+            }
+            pipX = barLeft + (barWidth - static_cast<int>(pipWidth)) / 2;
+        } else if (!rightBar) {
             pipX = viewLeft + static_cast<int>(kMargin);
+        }
         break;
+    }
     default: // 右下
         break;
     }
@@ -382,6 +391,22 @@ void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
     if (renderer->stencilAvailable != 0)
         clearFlags |= D3DCLEAR_STENCIL;
 
+    // Black-bar PiP presents the full client width (see PresentFrame), so
+    // clear both letterbox bars first to avoid stale backbuffer showing.
+    if (CameraPipPosition() >= 4) {
+        const D3DVIEWPORT9 bars[] = {
+            {0, mainViewport.Y, mainViewport.X, mainViewport.Height, 0.0f, 1.0f},
+            {static_cast<DWORD>(viewRight), mainViewport.Y,
+             static_cast<DWORD>(std::max(0, static_cast<int>(client.right) - viewRight)),
+             mainViewport.Height, 0.0f, 1.0f},
+        };
+        for (const auto& bar : bars) {
+            if (bar.Width == 0)
+                continue;
+            device->SetViewport(&bar);
+            device->Clear(0, nullptr, clearFlags, 0xFF1E1E20u, 1.0f, 0);
+        }
+    }
     // Border: clear a slightly larger rect, then the PiP rect inside it.
     D3DVIEWPORT9 borderViewport = pipViewport;
     borderViewport.X -= kBorder;

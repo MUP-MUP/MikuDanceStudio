@@ -169,7 +169,7 @@ int CameraPipPosition();
 int CameraPipSizePercent();
 // Preview-only bone-animation freeze (ボーン無効 button). Not saved to PMM.
 bool BoneAnimationDisabled();
-void ResetBoneAnimationDisabled(MMDApp* app);
+void SetBoneAnimationDisabled(bool disabled);
 // Apply the camera track at the current frame (fractional while playing)
 // without touching panel UI. Caller snapshots/restores the camera fields.
 void SampleCameraTrackAtCurrentFrame(MMDApp* app);
