@@ -90,6 +90,15 @@ void HandleWindowPaint(MMDApp* app) {
 
     Rectangle(hdc, 0, top, 3, rc.bottom - 160);
     Rectangle(hdc, 0, top, side, top + 3);
+    if (app->FloatingWindow() == nullptr && top > 0) {
+        // Splitter grip between viewport and timeline.
+        HBRUSH grip = CreateSolidBrush(app->ThemeColor(UiThemeColor::WindowBorder));
+        SelectObject(hdc, grip);
+        Rectangle(hdc, 0, top - 4, side, top + 2);
+        Rectangle(hdc, side / 2 - 30, top - 2, side / 2 + 30, top);
+        SelectObject(hdc, brush);
+        DeleteObject(grip);
+    }
     Rectangle(hdc, 0, top + 47, side, top + 50);
     Rectangle(hdc, side - 2, top, side + 9, rc.bottom - 160);
     FillPanelBottom(hdc, 0, rc.bottom - 160, rc.right, rc.bottom,

@@ -213,7 +213,9 @@ void UpdateTimelineOrigin(MMDApp& app, int width, int height) {
         TimelineOriginY() = 0;
         return;
     }
-    const int timelineHeight = std::clamp(height * 38 / 100, 400, 850);
+    const int timelineHeight =
+        std::clamp(static_cast<int>(height * TimelineHeightRatio()), 200,
+                   std::max(200, height - 360));
     TimelineOriginY() = std::max(200, height - 160 - timelineHeight);
     PanelPaint(&app);
 }

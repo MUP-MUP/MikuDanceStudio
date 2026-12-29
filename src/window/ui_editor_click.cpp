@@ -153,7 +153,7 @@ void HandleLButtonDown(MMDApp* app) {
     const int x = app->MouseX();
     const int y = app->MouseY();
     const int sidebar = app->SidebarWidth();
-    if (!app->FloatingWindow() && OnSidebarGrip(x, y, sidebar, rc.bottom)) {
+    if (!app->FloatingWindow() && OnTimelineSplitter(y)) {
         app->SidebarResizeDragging() = 1;
         app->WindowLayoutReady() = 0;
         return;

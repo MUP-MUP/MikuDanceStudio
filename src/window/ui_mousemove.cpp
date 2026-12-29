@@ -54,29 +54,17 @@ void HandleMouseMove(WORD mouseX, WORD mouseY) {
         }
         RECT rc{};
         GetClientRect(static_cast<HWND>(app->Hwnd()), &rc);
-        if (!app->FloatingWindow() &&
-            OnSidebarGrip(app->MouseX(), app->MouseY(), app->SidebarWidth(), rc.bottom))
-            SetCursor(LoadCursor(nullptr, IDC_SIZEWE));
+        if (!app->FloatingWindow() && OnTimelineSplitter(app->MouseY()))
+            SetCursor(LoadCursor(nullptr, IDC_SIZENS));
 
         if (app->SidebarResizeDragging()) {
-            app->SidebarWidth() = std::min<int>(rc.right - 5, std::max(250, app->MouseX()));
-            app->SidebarRatio() = static_cast<float>(app->SidebarWidth()) / rc.right;
+            // Dragging the splitter between viewport and timeline.
+            const float ratio =
+                static_cast<float>(rc.bottom - 160 - app->MouseY()) / rc.bottom;
+            TimelineHeightRatio() = std::clamp(ratio, 0.10f, 0.80f);
             RelayoutSidebarControls(app);
             PanelPaint(app);
-            const int sidebar = app->SidebarWidth();
-            HWND hwnd = static_cast<HWND>(app->Hwnd());
-            rc.bottom -= 158;
-            rc.left = sidebar - 19;
-            InvalidateRect(hwnd, &rc, FALSE);
-            rc.right = sidebar;
-            rc.left = 0;
-            rc.top = rc.bottom - 90;
-            InvalidateRect(hwnd, &rc, FALSE);
-            rc.left = 0;
-            rc.top = 0;
-            rc.right = sidebar;
-            rc.bottom = 145;
-            InvalidateRect(hwnd, &rc, FALSE);
+            InvalidateRect(static_cast<HWND>(app->Hwnd()), nullptr, FALSE);
         }
         if (app->ViewportToolHovered() == 1)
             SetCursor(LoadCursor(nullptr, IDC_HAND));

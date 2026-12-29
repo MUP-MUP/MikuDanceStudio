@@ -400,6 +400,12 @@ void ExportAlembic(MMDApp* app) {
         app->CurrentFrame() = request.startFrame;
         RefreshAfterFrameApply(app);
         app->PlaybackCursorSeconds() = static_cast<float>(request.startFrame) / 30.0f;
+        // AdvanceModelKeyframes relies on per-track cursors initialized at
+        // playback start; without this the stale editor cursors interpolate
+        // from wrong keys and the model starts squashed/lying down.
+        for (auto* model : app->state.modelSlots)
+            if (model)
+                InitModelTrackCursors(model, app->PlaybackCursorSeconds(), mode);
         PlaybackPoseAdvance(app, 0);
         app->PhysicsResetPending() = 1;
         g_CatchupDtBudget = kPhysicsStep;

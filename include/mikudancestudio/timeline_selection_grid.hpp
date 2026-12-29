@@ -16,6 +16,16 @@ inline int& TimelineOriginY() {
     static int origin = 0;
     return origin;
 }
+// Fraction of client height given to the timeline; adjusted by dragging
+// the splitter bar between viewport and timeline.
+inline float& TimelineHeightRatio() {
+    static float ratio = 0.38f;
+    return ratio;
+}
+inline bool OnTimelineSplitter(int y) {
+    const int origin = TimelineOriginY();
+    return origin > 0 && y >= origin - 4 && y <= origin + 4;
+}
 inline int TimelineFirstTrackY() { return 160 + TimelineOriginY(); }
 inline constexpr int kTimelineFixedTracks = 4;
 inline int TimelineFirstAccessoryY() {
