@@ -65,21 +65,39 @@ void LayoutViewportPanels(MMDApp* app) {
     const int row1 = bottom - 224;
     const int row2 = bottom - 196;
     move(panel::kModelEditToggle, 5, row1, 55, 27);
-    move(panel::kResetPositionXButton, 140, row1 + 2, 16, 17);
-    move(panel::kReadoutPosXEdit, 157, row1 + 4, 53, 14);
-    move(panel::kResetPositionYButton, 213, row1 + 2, 16, 17);
-    move(panel::kReadoutPosYEdit, 230, row1 + 4, 53, 14);
-    move(panel::kResetPositionZButton, 286, row1 + 2, 16, 17);
-    move(panel::kReadoutPosZEdit, 303, row1 + 4, 53, 14);
-
-    move(panel::kResetRotationXButton, 140, row2 + 2, 16, 17);
-    move(panel::kReadoutRotXEdit, 157, row2 + 4, 38, 14);
-    move(panel::kResetRotationYButton, 198, row2 + 2, 16, 17);
-    move(panel::kReadoutRotYEdit, 215, row2 + 4, 38, 14);
-    move(panel::kResetRotationZButton, 256, row2 + 2, 16, 17);
-    move(panel::kReadoutRotZEdit, 273, row2 + 4, 38, 14);
-    move(panel::kCameraDistanceButton, 320, row2 + 1, 36, 21);
-    move(panel::kReadoutDistEdit, 359, row2 + 4, 53, 14);
+    // One shared grid for both rows so the X/Y/Z columns line up:
+    // [axis button 16][gap 1][edit 46], column pitch 65. The row labels
+    // (カメラ中心 / 角度, painted in PaintViewportStatus) sit at x=64,
+    // vertically centred on the same rows. 距離 gets a wider button
+    // (42, same 17 height as the axis buttons) and the same edit width;
+    // the group ends at x=428, clear of the セット group at x>=430.
+    constexpr int kColumnX = 138;
+    constexpr int kColumnPitch = 65;
+    constexpr int kAxisButtonWidth = 16;
+    constexpr int kButtonHeight = 17;
+    constexpr int kEditWidth = 46;
+    constexpr int kEditHeight = 14;
+    static_assert(panel::kResetPositionZButton == panel::kResetPositionXButton + 2 &&
+                  panel::kResetRotationZButton == panel::kResetRotationXButton + 2 &&
+                  panel::kReadoutPosZEdit == panel::kReadoutPosXEdit + 2 &&
+                  panel::kReadoutRotZEdit == panel::kReadoutRotXEdit + 2);
+    for (int axis = 0; axis < 3; ++axis) {
+        const int columnX = kColumnX + axis * kColumnPitch;
+        const int editX = columnX + kAxisButtonWidth + 1;
+        move(panel::kResetPositionXButton + axis, columnX, row1 + 2, kAxisButtonWidth,
+             kButtonHeight);
+        move(panel::kReadoutPosXEdit + axis, editX, row1 + 4, kEditWidth, kEditHeight);
+        move(panel::kResetRotationXButton + axis, columnX, row2 + 2, kAxisButtonWidth,
+             kButtonHeight);
+        move(panel::kReadoutRotXEdit + axis, editX, row2 + 4, kEditWidth, kEditHeight);
+    }
+    constexpr int kDistanceButtonX = kColumnX + 2 * kColumnPitch + kAxisButtonWidth + 1 +
+                                     kEditWidth + 6; // 337
+    constexpr int kDistanceButtonWidth = 42;
+    move(panel::kCameraDistanceButton, kDistanceButtonX, row2 + 2, kDistanceButtonWidth,
+         kButtonHeight);
+    move(panel::kReadoutDistEdit, kDistanceButtonX + kDistanceButtonWidth + 3, row2 + 4,
+         kEditWidth, kEditHeight);
 
     const int frameX = client.right / 2 - 119; // フレーム操作 group left
     const int setX = std::max(430, frameX - 170);

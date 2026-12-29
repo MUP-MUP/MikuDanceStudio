@@ -265,9 +265,16 @@ void PaintViewportStatus(HDC hdc) {
     const bool floating = app->FloatingWindow() != nullptr;
     if (floating)
         FillPanelBottom(hdc, xBase, hideBottom, right, hideBottom + 32, 0x2B2B2Eu, 0x36363Cu, 1);
-    const int labelRow1Y = floating ? hideBottom + 10 : rc.bottom - 213;
-    const int labelRow2Y = floating ? hideBottom + 10 : rc.bottom - 185;
-    const int angleLabelX = floating ? xBase + 365 : xBase + 72;
+    // Main window: labels share the bottom-left numeric grid laid out in
+    // LayoutViewportPanels (rows at bottom-224 / bottom-196, axis buttons
+    // from x=138). Left-align both labels at x=64 (right of the
+    // モデル編/カメラ編 toggle, which ends at x=60) and centre the 14px
+    // glyphs on the edit fields (top row+4, height 14), instead of the
+    // old readout-bar offsets that left them low and unevenly indented.
+    const int labelRow1Y = floating ? hideBottom + 10 : rc.bottom - 221;
+    const int labelRow2Y = floating ? hideBottom + 10 : rc.bottom - 193;
+    const int labelX = floating ? xBase + 72 : xBase + 64;
+    const int angleLabelX = floating ? xBase + 365 : xBase + 64;
 
     // Magnifier/cross icons (49x24 blit at top-right) removed per user request.
     (void)blitX;
@@ -297,7 +304,7 @@ void PaintViewportStatus(HDC hdc) {
                               1); // 0x42C2EB
                 }
             }
-            DrawGlyph(app, "camera", hdc, 14, xBase + 72, labelRow1Y, 0xE8, 0xE8, 0xEA, 1); // 0x42C33B
+            DrawGlyph(app, "camera", hdc, 14, labelX, labelRow1Y, 0xE8, 0xE8, 0xEA, 1); // 0x42C33B
             DrawGlyph(app, "angle", hdc, 14, angleLabelX, labelRow2Y, 0xE8, 0xE8, 0xEA, 1);
             return;
         }
@@ -315,7 +322,7 @@ void PaintViewportStatus(HDC hdc) {
                           1); // 0x42C3FE
             }
         }
-        DrawGlyph(app, kJpCameraCenter, hdc, 14, xBase + 72, labelRow1Y, 0xE8, 0xE8, 0xEA,
+        DrawGlyph(app, kJpCameraCenter, hdc, 14, labelX, labelRow1Y, 0xE8, 0xE8, 0xEA,
                   1); // 0x42C44C
     } else {          // bone mode
         if (app->EnglishUI() != 0) {
@@ -356,7 +363,7 @@ void PaintViewportStatus(HDC hdc) {
                     }
                 }
             }
-            DrawGlyph(app, "bone place", hdc, 14, xBase + 66, labelRow1Y, 0xE8, 0xE8, 0xEA,
+            DrawGlyph(app, "bone place", hdc, 14, floating ? xBase + 66 : labelX, labelRow1Y, 0xE8, 0xE8, 0xEA,
                       1);                                                               // 0x42C60C
             DrawGlyph(app, "angle", hdc, 14, angleLabelX, labelRow2Y, 0xE8, 0xE8, 0xEA, 1);
             return;
@@ -394,12 +401,12 @@ void PaintViewportStatus(HDC hdc) {
                 }
             }
         }
-        DrawGlyph(app, kJpBonePosition, hdc, 14, xBase + 68, labelRow1Y, 0xE8, 0xE8, 0xEA,
+        DrawGlyph(app, kJpBonePosition, hdc, 14, floating ? xBase + 68 : labelX, labelRow1Y, 0xE8, 0xE8, 0xEA,
                   1); // 0x42C7BD
     }
 
     // Shared tail of the JP paths: "angle" at xBase+0x171 (369).
-    DrawGlyph(app, kJpAngle, hdc, 14, floating ? xBase + 369 : xBase + 72, labelRow2Y, 0xE8, 0xE8, 0xEA, 1); // 0x42C7E3
+    DrawGlyph(app, kJpAngle, hdc, 14, floating ? xBase + 369 : angleLabelX, labelRow2Y, 0xE8, 0xE8, 0xEA, 1); // 0x42C7E3
 }
 
 } // namespace mikudancestudio

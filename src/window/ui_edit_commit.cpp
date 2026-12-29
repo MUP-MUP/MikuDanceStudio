@@ -183,6 +183,13 @@ void CommitEditControl(MMDApp* app, HWND edit) {
 
 LRESULT CALLBACK EditSubclassProc(HWND edit, UINT message, WPARAM wParam, LPARAM lParam) {
     auto* app = g_Block;
+    // Tab focus traversal is driven by the keyboard pump
+    // (PumpPanelFocusChain); the WM_CHAR that TranslateMessage queues
+    // behind it would otherwise reach the single-line edit and beep.
+    // Swallow it (and the Enter char, already handled on WM_KEYDOWN
+    // below) so neither command key makes a sound in an edit field.
+    if (message == WM_CHAR && (wParam == '\t' || wParam == '\r'))
+        return 0;
     if (message == WM_KEYDOWN && wParam == VK_RETURN) {
         CommitEditControl(app, edit);
         SetFocus(app->MainWindow());
@@ -192,6 +199,15 @@ LRESULT CALLBACK EditSubclassProc(HWND edit, UINT message, WPARAM wParam, LPARAM
     if (message == WM_SETFOCUS)
         CommitEditControl(app, reinterpret_cast<HWND>(wParam));
     return CallWindowProcA(app->OriginalEditProc(), edit, message, wParam, lParam);
+}
+
+// Edits that keep the stock Enter/focus behaviour (range select and
+// playback frame range) still need the Tab/Enter WM_CHAR swallowed:
+// the pump moves focus on Tab, and the queued char would beep.
+LRESULT CALLBACK QuietEditSubclassProc(HWND edit, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_CHAR && (wParam == '\t' || wParam == '\r'))
+        return 0;
+    return CallWindowProcA(g_Block->OriginalEditProc(), edit, message, wParam, lParam);
 }
 
 LRESULT CALLBACK TrackbarSubclassProc(HWND slider, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -210,6 +226,13 @@ constexpr int kStandaloneEdits[] = {
     panel::kReadoutPosXEdit,  panel::kReadoutPosYEdit, panel::kReadoutPosZEdit,
     panel::kReadoutRotXEdit,  panel::kReadoutRotYEdit, panel::kReadoutRotZEdit,
     panel::kReadoutDistEdit,  panel::kGotoFrameEdit,
+};
+
+// Remaining panel edits: no commit-on-Enter/focus subclass, only the
+// quiet Tab/Enter char handling above.
+constexpr int kQuietEdits[] = {
+    panel::kRangeStartEdit,     panel::kRangeStopEdit,
+    panel::kPlayStartFrameEdit, panel::kPlayStopFrameEdit,
 };
 
 void Subclass(HWND control, WNDPROC proc, WNDPROC& original) {
@@ -232,10 +255,15 @@ void InstallControlSubclass(MMDApp* app, HWND control, int id) {
     else if (binding || std::find(std::begin(kStandaloneEdits), std::end(kStandaloneEdits), id) !=
                             std::end(kStandaloneEdits))
         Subclass(control, EditSubclassProc, app->OriginalEditProc());
+    else if (std::find(std::begin(kQuietEdits), std::end(kQuietEdits), id) !=
+             std::end(kQuietEdits))
+        Subclass(control, QuietEditSubclassProc, app->OriginalEditProc());
 }
 
 void InstallControlSubclasses(MMDApp* app, HWND window) {
     for (int id : kStandaloneEdits)
+        InstallControlSubclass(app, GetDlgItem(window, id), id);
+    for (int id : kQuietEdits)
         InstallControlSubclass(app, GetDlgItem(window, id), id);
     for (const auto& binding : panel::kSliders) {
         InstallControlSubclass(app, GetDlgItem(window, binding.slider), binding.slider);

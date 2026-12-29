@@ -67,13 +67,17 @@ struct TimelinePanel {
         const int sheetY = physics ? kIcon : 0;
         BitBlt(panel, x, y, kIcon, kIcon, icons, kSheetMaskX, sheetY, SRCAND);
         BitBlt(panel, x, y, kIcon, kIcon, icons, image, sheetY, SRCPAINT);
-        if (image == kSheetOnX || image == kSheetSelectedGroupX) {
-            // Selected keys: orange diamond over the red sheet marker.
+        {
+            // Diamond over the sheet marker: selected keys orange,
+            // unselected keys achromatic gray (no green tint).
+            const bool selected = image == kSheetOnX || image == kSheetSelectedGroupX;
             const int cx = x + kIcon / 2;
             const int cy = y + kIcon / 2;
             const POINT diamond[4] = {{cx, cy - 5}, {cx + 5, cy}, {cx, cy + 5}, {cx - 5, cy}};
-            HPEN pen = CreatePen(PS_SOLID, 1, RGB(204, 102, 0));
-            HBRUSH brush = CreateSolidBrush(RGB(255, 140, 0));
+            HPEN pen =
+                CreatePen(PS_SOLID, 1, selected ? RGB(204, 102, 0) : RGB(110, 110, 110));
+            HBRUSH brush =
+                CreateSolidBrush(selected ? RGB(255, 140, 0) : RGB(165, 165, 165));
             const auto oldPen = SelectObject(panel, pen);
             const auto oldBrush = SelectObject(panel, brush);
             Polygon(panel, diamond, 4);
@@ -222,7 +226,7 @@ void DrawTimelineRuler(MMDApp* app, HDC panel, int scroll, int columns) {
             DrawGlyph(app, label, panel, 12, x - 3, 3, GetRValue(color), GetGValue(color),
                       GetBValue(color), 1);
         }
-        const auto lineColor = current && !app->PlaybackActive() ? UiThemeColor::SelectionText
+        const auto lineColor = current ? UiThemeColor::SelectionText
                                : major ? UiThemeColor::SelectionFill
                                        : UiThemeColor::SelectionBorder;
         HPEN line = CreatePen(PS_SOLID, 1, app->ThemeColor(lineColor));
@@ -231,22 +235,6 @@ void DrawTimelineRuler(MMDApp* app, HDC panel, int scroll, int columns) {
         LineTo(panel, x, listH);
         SelectObject(panel, oldPen);
         DeleteObject(line);
-    }
-    // Smooth playhead: subframe position from the playback cursor while
-    // playing (pose/physics still step on integer frames).
-    if (app->PlaybackActive()) {
-        const float frame = app->PlaybackCursorSeconds() * 30.0f;
-        const float x = kTimelineFirstFrameX + (frame - static_cast<float>(scroll)) *
-                                                   kTimelineFrameColumnWidth;
-        if (x >= kTimelineFirstFrameX &&
-            x < kTimelineFirstFrameX + columns * kTimelineFrameColumnWidth) {
-            HPEN line = CreatePen(PS_SOLID, 2, app->ThemeColor(UiThemeColor::SelectionText));
-            const auto oldPen = SelectObject(panel, line);
-            MoveToEx(panel, static_cast<int>(x), kGridTopY, nullptr);
-            LineTo(panel, static_cast<int>(x), listH);
-            SelectObject(panel, oldPen);
-            DeleteObject(line);
-        }
     }
 }
 
