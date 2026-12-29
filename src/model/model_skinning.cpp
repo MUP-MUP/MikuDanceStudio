@@ -378,14 +378,15 @@ float ModelEdgeDistance(MMDApp* app, const mdl::ModelRecord& model, const float 
 #endif
 }
 
-void SkinPmd(const mdl::ModelRecord* model, float edgeDistance, mdl::EdgeVertex* edgeVertices,
+void SkinPmd(const mdl::ModelRecord* model, float edgeDistance, bool parallel,
+             mdl::EdgeVertex* edgeVertices,
              mdl::SkinnedVertexBase* mainVertices) {
     const auto* vertices = model->rawVertices;
     const auto* bones = model->boneTable;
     if (vertices == nullptr || bones == nullptr)
         return;
 
-#pragma omp parallel for if(model->vertexCount > 8192)
+#pragma omp parallel for if(parallel && model->vertexCount > 8192)
     for (int i = 0; i < static_cast<int>(model->vertexCount); ++i) {
         const mdl::PmdVertex& src = vertices[i];
         mdl::SkinnedVertexBase& main = mainVertices[i];
@@ -401,7 +402,7 @@ void SkinPmd(const mdl::ModelRecord* model, float edgeDistance, mdl::EdgeVertex*
 }
 
 template <std::size_t AdditionalUvCount>
-void SkinPmx(const mdl::ModelRecord* model, float edgeDistance, bool opaqueEdge,
+void SkinPmx(const mdl::ModelRecord* model, float edgeDistance, bool opaqueEdge, bool parallel,
              mdl::EdgeVertex* edgeVertices, mdl::SkinnedVertex<AdditionalUvCount>* mainVertices) {
     const mdl::ModelRecord& record = *model;
     const std::uint32_t vertexCount = record.vertexCount;
@@ -416,7 +417,7 @@ void SkinPmx(const mdl::ModelRecord* model, float edgeDistance, bool opaqueEdge,
     // init/end): the per-vertex loop is the original's default-schedule
     // parallel region. MSVC /openmp (OpenMP 2.0) only accepts signed loop
     // indexes, so this is one signed index where the port kept unsigned.
-#pragma omp parallel for if(vertexCount > 8192)
+#pragma omp parallel for if(parallel && vertexCount > 8192)
     for (int i = 0; i < static_cast<int>(vertexCount); ++i) {
         const mdl::PmxVertex& source = vertices[i];
         mdl::SkinnedVertex<AdditionalUvCount>& main = mainVertices[i];
@@ -500,7 +501,7 @@ std::uint64_t SkinStateHash(MMDApp* app, const mdl::ModelRecord& model, float ed
     hash = HashValue(hash, model.materialCount);
     hash = HashValue(hash, model.physicsMode);
     hash = HashValue(hash, additionalUvs);
-    hash = HashValue(hash, edgeDistance);
+    hash = HashValue(hash, static_cast<std::int64_t>(edgeDistance * 10000.0f));
     hash = HashValue(hash, model.edgeScale);
     hash = HashValue(hash, app->state.selfShadowEnabled);
     if (model.boneTable) {
@@ -568,13 +569,19 @@ void UpdateModelVertexBuffers(MMDApp* app, mdl::ModelRecord* model, const float 
     }
 
     auto* edgeVertices = static_cast<mdl::EdgeVertex*>(edges);
+    // The MSVC OpenMP worker pool spin-waits after a parallel region, so
+    // entering it while editing keeps many cores busy indefinitely. Only
+    // skin in parallel during playback/recording, where throughput matters
+    // and the region is re-entered every frame anyway.
+    const bool parallel = app->PlaybackActive() != 0 || app->RecordingWindow() != nullptr;
     if (pmx) {
         const bool opaque = app->state.selfShadowEnabled != 0;
         mdl::WritePmxVertices(additionalUvs, vertices, [&](auto* output) {
-            SkinPmx(model, edgeDistance, opaque, edgeVertices, output);
+            SkinPmx(model, edgeDistance, opaque, parallel, edgeVertices, output);
         });
     } else {
-        SkinPmd(model, edgeDistance, edgeVertices, static_cast<mdl::SkinnedVertexBase*>(vertices));
+        SkinPmd(model, edgeDistance, parallel, edgeVertices,
+                static_cast<mdl::SkinnedVertexBase*>(vertices));
     }
     DumpModelVertexBuffers(app, model, vertices, edgeVertices, count, format.stride);
     cache.positions.resize(static_cast<std::size_t>(count) * 3);
