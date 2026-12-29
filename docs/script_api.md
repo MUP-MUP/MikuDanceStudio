@@ -24,6 +24,8 @@ in a message box with file/line information.
 | `mmd.selected_bone()` | string, integer \| nil | Selected bone name and 1-based index of the selected model, or `nil`. |
 | `mmd.register_bone_key(model, bone_name [, frame])` | boolean | Register the bone's current pose as a keyframe at `frame` (default: current frame). |
 | `mmd.register_morph_key(model, morph_name [, frame])` | boolean | Register the morph's current value as a keyframe at `frame` (default: current frame). |
+| `mmd.selected_key_count()` | integer | Number of selected keyframes (camera mode: camera/light/shadow/gravity/accessory tracks; otherwise the selected model's bone/morph/display keys). |
+| `mmd.delete_selected_keys()` | integer | Delete the selected keyframes, same as the Delete key / delete-frames button. Returns how many were selected (and deleted). No undo, matching the UI. |
 | `mmd.export_alembic()` | — | Open the Alembic export dialog (range + file). |
 
 ## Example

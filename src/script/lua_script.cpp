@@ -202,6 +202,65 @@ int LuaRegisterMorphKey(lua_State* lua) {
     return 1;
 }
 
+template <typename Key> lua_Integer CountSelectedGlobalKeys(const Key* keys) {
+    lua_Integer count = 0;
+    if (!keys)
+        return 0;
+    for (std::size_t i = 0; i < mdl::kTimelineKeyCapacity; ++i)
+        count += keys[i].selected != 0;
+    return count;
+}
+
+template <typename Key>
+lua_Integer CountSelectedModelKeys(const Key* keys, std::size_t capacity) {
+    lua_Integer count = 0;
+    if (!keys)
+        return 0;
+    for (std::size_t i = 0; i < capacity; ++i)
+        count += keys[i].allocated != 0;
+    return count;
+}
+
+// Mirrors DeleteMarkedKeyframes' scope: global tracks in camera mode,
+// otherwise the selected model's bone/morph/display keys.
+lua_Integer SelectedKeyCount(MMDApp& app) {
+    if (app.CameraMode()) {
+        lua_Integer count = CountSelectedGlobalKeys(app.CameraKeys()) +
+                            CountSelectedGlobalKeys(app.LightKeys()) +
+                            CountSelectedGlobalKeys(app.ShadowKeys()) +
+                            CountSelectedGlobalKeys(app.GravityKeys());
+        for (int slot = 0; slot < mdl::kAccessorySlotCount; ++slot)
+            count += CountSelectedGlobalKeys(app.AccessoryKeys(slot));
+        return count;
+    }
+    mdl::ModelRecord* model = app.SelectedModel();
+    if (!model)
+        return 0;
+    return CountSelectedModelKeys(model->boneKeys, mdl::kBoneKeyCapacity) +
+           CountSelectedModelKeys(model->morphKeys, mdl::kMorphKeyCapacity) +
+           CountSelectedModelKeys(model->displayKeys, mdl::kDisplayKeyCapacity);
+}
+
+int LuaSelectedKeyCount(lua_State* lua) {
+    lua_pushinteger(lua, SelectedKeyCount(*AppFromLua(lua)));
+    return 1;
+}
+
+int LuaDeleteSelectedKeys(lua_State* lua) {
+    MMDApp* app = AppFromLua(lua);
+    const lua_Integer count = SelectedKeyCount(*app);
+    if (count > 0) {
+        // Same path as the Delete key / delete-frames button (no undo
+        // snapshot, matching the UI behavior).
+        DeleteMarkedKeyframes(app);
+        app->SceneModified() = 1;
+        PanelPaint(app);
+        PostViewRefresh(app);
+    }
+    lua_pushinteger(lua, count);
+    return 1;
+}
+
 int LuaExportAlembic(lua_State* lua) {
     // Opens the usual range dialog + file dialog.
     ExportAlembic(AppFromLua(lua));
@@ -217,6 +276,8 @@ const luaL_Reg kMmdFunctions[] = {
     {"selected_bone", LuaSelectedBone},
     {"register_bone_key", LuaRegisterBoneKey},
     {"register_morph_key", LuaRegisterMorphKey},
+    {"selected_key_count", LuaSelectedKeyCount},
+    {"delete_selected_keys", LuaDeleteSelectedKeys},
     {"export_alembic", LuaExportAlembic},
     {nullptr, nullptr},
 };
