@@ -270,6 +270,9 @@ public:
     std::int32_t& CtrlModifierState() { return state.ctrlModifierState; }
     bool ShiftModifierActive() const { return state.shiftModifierState == key::Held; }
     bool CtrlModifierActive() const { return state.ctrlModifierState == key::Held; }
+    bool AltModifierActive() const {
+        return state.menuKeyState == key::Pressed || state.menuKeyState == key::Held;
+    }
     std::uint8_t& SidebarResizeDragging() { return state.sidebarResizeDragging; }
     std::int32_t& LeftMouseButtonState() { return state.leftMouseButtonState; }
     std::int32_t& RightMouseButtonState() { return state.rightMouseButtonState; }

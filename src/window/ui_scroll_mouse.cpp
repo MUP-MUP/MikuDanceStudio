@@ -71,6 +71,8 @@ void HandleMouseWheel(short wheel) {
     constexpr ViewportDragScalar step = 0.05f;
     if ((cameraMode & 1) != 0 && parentModel >= 0) {
         app->CameraPositionZ() = static_cast<float>(wheel * step + app->CameraPositionZ());
+    } else if (ZoomViewportToCursor(app, wheel)) {
+        return;
     } else if (IsEditingCameraFollowTarget(*app)) {
         SetCameraFollowHintHighlighted(app, true);
         app->state.cameraFollowWheelRefreshPending = 1;

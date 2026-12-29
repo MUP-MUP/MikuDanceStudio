@@ -8,6 +8,7 @@
 
 #include "mikudancestudio/d3dx_api.hpp"
 #include "mikudancestudio/mmd_app.hpp"
+#include "mikudancestudio/model.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
 #include "mikudancestudio/view_preset_angles.hpp"
 
@@ -174,6 +175,272 @@ static void DragCamera(MMDApp* app) {
     if (app->CameraMode() && app->state.coordinateSystem != ViewportCoordinates::Accessory)
         SelectTimelineTrack(GlobalTimelineTrack::Camera);
     PostViewRefresh(app);
+}
+
+// ---------------------------------------------------------------------------
+// Blender Industry Compatible viewport navigation.
+//
+// Alt+LMB orbits around the polygon point under the cursor at drag start,
+// Alt+MMB pans, Alt+RMB zooms toward that point, and the wheel zooms toward
+// the cursor. The legacy camera state (focus + yaw/pitch/roll + view offset)
+// is kept: with R the view rotation and eye=(ViewOffsetX, ViewOffsetY,
+// CameraDistance), a pivot P stays fixed on screen while R changes to R'
+// when eye' = eye + (R' - R)(P - focus). Zoom scales eye toward q=R(P-focus).
+// Scoped to model mode without camera follow; camera mode keeps legacy
+// handling so keyframed camera data is never touched by navigation.
+// ---------------------------------------------------------------------------
+
+struct NavVec {
+    float x, y, z;
+    NavVec operator+(NavVec o) const { return {x + o.x, y + o.y, z + o.z}; }
+    NavVec operator-(NavVec o) const { return {x - o.x, y - o.y, z - o.z}; }
+    NavVec operator*(float s) const { return {x * s, y * s, z * s}; }
+};
+
+float NavDot(NavVec a, NavVec b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+NavVec NavCross(NavVec a, NavVec b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+// Row-vector convention, matching D3DX: result = v * m.
+NavVec NavTransform(NavVec v, const d3dx::D3DXMATRIXF& m) {
+    return {v.x * m.m[0][0] + v.y * m.m[1][0] + v.z * m.m[2][0],
+            v.x * m.m[0][1] + v.y * m.m[1][1] + v.z * m.m[2][1],
+            v.x * m.m[0][2] + v.y * m.m[1][2] + v.z * m.m[2][2]};
+}
+
+NavVec NavTransformTranspose(NavVec v, const d3dx::D3DXMATRIXF& m) {
+    return {v.x * m.m[0][0] + v.y * m.m[0][1] + v.z * m.m[0][2],
+            v.x * m.m[1][0] + v.y * m.m[1][1] + v.z * m.m[1][2],
+            v.x * m.m[2][0] + v.y * m.m[2][1] + v.z * m.m[2][2]};
+}
+
+d3dx::D3DXMATRIXF NavRotation(MMDApp& app) {
+    d3dx::D3DXMATRIXF rotation{}, axis{}, attachment{};
+    d3dx::Api::rotY(&rotation, app.CameraYaw());
+    d3dx::Api::rotX(&axis, app.CameraPitch());
+    d3dx::Api::multiply(&rotation, &rotation, &axis);
+    d3dx::Api::rotZ(&axis, app.CameraRoll());
+    d3dx::Api::multiply(&rotation, &rotation, &axis);
+    const D3DMATRIX& basis = app.CameraAttachmentBasis();
+    for (int row = 0; row < 4; ++row)
+        for (int col = 0; col < 4; ++col)
+            attachment.m[row][col] = basis.m[row][col];
+    d3dx::Api::multiply(&rotation, &attachment, &rotation);
+    return rotation;
+}
+
+NavVec NavFocus(MMDApp& app) {
+    const auto* model = app.SelectedModelSlot() < kModelSlotCount ? app.SelectedModel() : nullptr;
+    if (!model || !model->boneTable)
+        return {0, 0, 0};
+    if (app.CameraReferenceMode() == CameraAttachmentReference::ModelRoot &&
+        static_cast<unsigned>(model->centerBone) < model->boneCount) {
+        const auto& matrix = model->boneTable[model->centerBone].matInit;
+        return {matrix[12], matrix[13], matrix[14]};
+    }
+    if (app.CameraReferenceMode() == CameraAttachmentReference::SelectedBone) {
+        const int index = model->selectedBone;
+        if (index >= 0 && static_cast<unsigned>(index) < model->boneCount) {
+            const auto& matrix = model->boneTable[index].matInit;
+            return {matrix[12], matrix[13], matrix[14]};
+        }
+    }
+    return {0, 0, 0};
+}
+
+NavVec NavEye(MMDApp& app) {
+    return {app.ViewOffsetX(), app.ViewOffsetY(), app.CameraDistance()};
+}
+
+void NavSetEye(MMDApp& app, NavVec eye) {
+    app.ViewOffsetX() = eye.x;
+    app.ViewOffsetY() = eye.y;
+    app.CameraDistance() = eye.z;
+}
+
+bool NavEnabled(const MMDApp& app) {
+    return !app.CameraMode() && !CameraFollowsParent(app) && ViewportInputEnabled(app);
+}
+
+// Nearest polygon point under the cursor across visible models, using the
+// CPU skinned-position cache. Falls back to the selected/center bone, then
+// the focus point.
+NavVec NavPickPivot(MMDApp& app) {
+    const RECT view = app.ViewportRect();
+    const float width = static_cast<float>(view.right - view.left);
+    const float height = static_cast<float>(view.bottom - view.top);
+    const NavVec focus = NavFocus(app);
+    if (width <= 0 || height <= 0)
+        return focus;
+    const float ndcX = 2.0f * (app.MouseX() - view.left) / width - 1.0f;
+    const float ndcY = 1.0f - 2.0f * (app.MouseY() - view.top) / height;
+    constexpr float kDegToRad = 0.01745329238474369f;
+    const float tanHalf = std::tan(app.CameraFov() * kDegToRad * 0.5f);
+    const float aspect = width / height;
+    const auto rotation = NavRotation(app);
+    const NavVec dirCam{ndcX * tanHalf * aspect, ndcY * tanHalf, 1.0f};
+    const NavVec origin = focus + NavTransformTranspose(NavEye(app), rotation);
+    const NavVec dir = NavTransformTranspose(dirCam, rotation);
+
+    float bestT = 1e30f;
+    NavVec best = focus;
+    bool found = false;
+    for (int slot = 0; slot < kModelSlotCount; ++slot) {
+        const auto* model = app.ModelSlot(slot);
+        if (!model || !model->loadComplete || !model->indices || model->indexCount < 3)
+            continue;
+        std::uint32_t count = 0;
+        const float* positions = SkinnedModelPositions(model, count);
+        if (!positions || count == 0)
+            continue;
+        for (std::uint32_t i = 0; i + 2 < model->indexCount; i += 3) {
+            const std::int32_t ia = model->indices[i];
+            const std::int32_t ib = model->indices[i + 1];
+            const std::int32_t ic = model->indices[i + 2];
+            if (ia < 0 || ib < 0 || ic < 0 || static_cast<std::uint32_t>(ia) >= count ||
+                static_cast<std::uint32_t>(ib) >= count ||
+                static_cast<std::uint32_t>(ic) >= count)
+                continue;
+            const NavVec a{positions[ia * 3], positions[ia * 3 + 1], positions[ia * 3 + 2]};
+            const NavVec b{positions[ib * 3], positions[ib * 3 + 1], positions[ib * 3 + 2]};
+            const NavVec c{positions[ic * 3], positions[ic * 3 + 1], positions[ic * 3 + 2]};
+            const NavVec e1 = b - a;
+            const NavVec e2 = c - a;
+            const NavVec p = NavCross(dir, e2);
+            const float det = NavDot(e1, p);
+            if (std::fabs(det) < 1e-12f)
+                continue;
+            const float inv = 1.0f / det;
+            const NavVec tv = origin - a;
+            const float u = NavDot(tv, p) * inv;
+            if (u < 0.0f || u > 1.0f)
+                continue;
+            const NavVec q = NavCross(tv, e1);
+            const float v = NavDot(dir, q) * inv;
+            if (v < 0.0f || u + v > 1.0f)
+                continue;
+            const float t = NavDot(e2, q) * inv;
+            if (t > 0.0f && t < bestT) {
+                bestT = t;
+                best = origin + dir * t;
+                found = true;
+            }
+        }
+    }
+    if (found)
+        return best;
+    const auto* model = app.SelectedModel();
+    if (model && model->boneTable) {
+        const int index = model->selectedBone >= 0 ? model->selectedBone : model->centerBone;
+        if (index >= 0 && static_cast<unsigned>(index) < model->boneCount) {
+            const auto& matrix = model->boneTable[index].matInit;
+            return {matrix[12], matrix[13], matrix[14]};
+        }
+    }
+    return focus;
+}
+
+enum class NavMode { None, Orbit, Pan, Zoom };
+
+struct NavState {
+    NavMode mode = NavMode::None;
+    NavVec pivot{0, 0, 0};
+};
+
+NavState& Nav() {
+    static NavState state;
+    return state;
+}
+
+float NavPanScale(MMDApp& app, NavVec pivot) {
+    const RECT view = app.ViewportRect();
+    const float height = static_cast<float>(view.bottom - view.top);
+    if (height <= 0)
+        return 0.05f;
+    const auto rotation = NavRotation(app);
+    const NavVec q = NavTransform(pivot - NavFocus(app), rotation);
+    const float depth = std::max(std::fabs(q.z - NavEye(app).z), 1.0f);
+    constexpr float kDegToRad = 0.01745329238474369f;
+    return 2.0f * depth * std::tan(app.CameraFov() * kDegToRad * 0.5f) / height;
+}
+
+void NavZoomToward(MMDApp& app, NavVec pivot, float scale) {
+    const auto rotation = NavRotation(app);
+    const NavVec q = NavTransform(pivot - NavFocus(app), rotation);
+    const NavVec eye = NavEye(app);
+    NavSetEye(app, q - (q - eye) * scale);
+}
+
+bool ConsumeIndustryViewportNavigation(MMDApp* app) {
+    auto& nav = Nav();
+    const bool leftDown = app->LeftMouseButtonState() == key::Pressed ||
+                          app->LeftMouseButtonState() == key::Held;
+    const bool middleDown = app->MiddleMouseButtonState() == key::Pressed ||
+                            app->MiddleMouseButtonState() == key::Held;
+    const bool rightDown = app->RightMouseButtonState() == key::Pressed ||
+                           app->RightMouseButtonState() == key::Held;
+
+    if (nav.mode == NavMode::None) {
+        if (!NavEnabled(*app) || !app->AltModifierActive())
+            return false;
+        const RECT view = app->ViewportRect();
+        if (app->MouseX() <= view.left || app->MouseX() >= view.right ||
+            app->MouseY() <= view.top || app->MouseY() >= view.bottom)
+            return false;
+        if (app->LeftMouseButtonState() == key::Pressed)
+            nav.mode = NavMode::Orbit;
+        else if (app->MiddleMouseButtonState() == key::Pressed)
+            nav.mode = NavMode::Pan;
+        else if (app->RightMouseButtonState() == key::Pressed)
+            nav.mode = NavMode::Zoom;
+        else
+            return false;
+        nav.pivot = NavPickPivot(*app);
+        return true; // consume the press frame; delta starts next frame
+    }
+
+    const bool stillDown = (nav.mode == NavMode::Orbit && leftDown) ||
+                           (nav.mode == NavMode::Pan && middleDown) ||
+                           (nav.mode == NavMode::Zoom && rightDown);
+    if (!stillDown) {
+        nav.mode = NavMode::None;
+        return false;
+    }
+
+    const int dx = app->MouseX() - app->PreviousMouseX();
+    const int dy = app->MouseY() - app->PreviousMouseY();
+    if (dx != 0 || dy != 0) {
+        if (nav.mode == NavMode::Orbit) {
+            const auto before = NavRotation(*app);
+            constexpr float kOrbit = 0.01f;
+            app->CameraYaw() = static_cast<float>(app->CameraYaw() - dx * kOrbit);
+            app->CameraPitch() = static_cast<float>(app->CameraPitch() - dy * kOrbit);
+            const auto after = NavRotation(*app);
+            const NavVec rel = nav.pivot - NavFocus(*app);
+            NavSetEye(*app, NavEye(*app) + NavTransform(rel, after) - NavTransform(rel, before));
+        } else if (nav.mode == NavMode::Pan) {
+            const float scale = NavPanScale(*app, nav.pivot);
+            app->ViewOffsetX() = static_cast<float>(app->ViewOffsetX() - dx * scale);
+            app->ViewOffsetY() = static_cast<float>(app->ViewOffsetY() + dy * scale);
+        } else {
+            NavZoomToward(*app, nav.pivot, std::exp(dy * 0.005f));
+        }
+        PostViewRefresh(app);
+    }
+    return true;
+}
+
+bool ZoomViewportToCursor(MMDApp* app, short wheel) {
+    if (!NavEnabled(*app))
+        return false;
+    const RECT view = app->ViewportRect();
+    if (app->MouseX() <= view.left || app->MouseX() >= view.right ||
+        app->MouseY() <= view.top || app->MouseY() >= view.bottom)
+        return false;
+    NavZoomToward(*app, NavPickPivot(*app), std::exp(-wheel * 0.0008f));
+    PostViewRefresh(app);
+    return true;
 }
 
 void ConsumeRightButtonDrag(MMDApp* app) {

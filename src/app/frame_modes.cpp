@@ -421,11 +421,15 @@ void ConsumeFrameInput(MMDApp* app) {
     RECT client{};
     GetClientRect(app->ViewportWindow(), &client);
     const ViewportToolAction operation = ViewportToolAtPoint(app, client.right);
-    ConsumeRightButtonDrag(app);
-    ConsumeMiddleButtonPan(app);
+    const bool industryNavigation = ConsumeIndustryViewportNavigation(app);
+    if (!industryNavigation) {
+        ConsumeRightButtonDrag(app);
+        ConsumeMiddleButtonPan(app);
+    }
     ConsumeKeyboardInput(app);
 
-    if (app->LeftMouseButtonState() == key::Pressed && ViewportInputEnabled(*app))
+    if (!industryNavigation && app->LeftMouseButtonState() == key::Pressed &&
+        ViewportInputEnabled(*app))
         BeginViewportToolDrag(app, operation);
 
     if (app->state.cameraFollowWheelRefreshPending) {
@@ -447,7 +451,7 @@ void ConsumeFrameInput(MMDApp* app) {
                 PanViewport(app, PanSource::Toolbar);
         }
     }
-    if (ViewportInputEnabled(*app) && app->LeftMouseButtonHeld())
+    if (!industryNavigation && ViewportInputEnabled(*app) && app->LeftMouseButtonHeld())
         UpdateBoneBoxSelection(app);
 }
 

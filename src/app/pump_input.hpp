@@ -45,6 +45,11 @@ void SetClientCursorPosition(HWND window, POINT point);
 void ConsumeArrowKeyNavigation(MMDApp* app, const KeyboardInputContext& input);
 void ConsumeNumpadViewPresets(MMDApp* app, const KeyboardInputContext& input);
 void ConsumeRightButtonDrag(MMDApp* app);
+// Blender Industry Compatible viewport navigation (Alt+LMB orbit around the
+// polygon under the cursor, Alt+MMB pan, Alt+RMB zoom). Returns true when
+// the gesture is active so legacy handlers stay out of the way.
+bool ConsumeIndustryViewportNavigation(MMDApp* app);
+bool ZoomViewportToCursor(MMDApp* app, short wheel);
 void ConsumeMiddleButtonPan(MMDApp* app);
 enum class PanSource {
     MiddleButton,
