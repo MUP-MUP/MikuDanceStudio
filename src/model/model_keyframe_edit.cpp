@@ -168,6 +168,7 @@ void BeginBoneKeyUndo(mdl::ModelRecord& model, int frame, std::size_t capacity) 
     undo.operation = mdl::UndoOperation::BoneKeys;
     undo.frame = frame;
     undo.recordCount = 0;
+    undo.reserved0 = 0;
     ::operator delete(undo.bonePose);
     ::operator delete(undo.keySnapshots);
     undo.bonePose = pose.release();
@@ -410,10 +411,49 @@ void DeleteMarkedModelKeys(mdl::ModelRecord* model, int frame) {
         if (boneKeys[i].allocated != 0)
             ++selectedBoneKeys;
     }
-    if (selectedBoneKeys != 0) {
+    int selectedMorphKeys = 0;
+    for (std::size_t i = 0; i < mdl::kMorphKeyCapacity; ++i) {
+        if (morphKeys[i].allocated != 0)
+            ++selectedMorphKeys;
+    }
+    if (selectedBoneKeys != 0 || selectedMorphKeys != 0) {
         const HWND hwnd = static_cast<HWND>(model->hwnd);
         editor::EnableUndo(hwnd);
-        BeginBoneKeyInsertionUndo(*model, frame, selectedBoneKeys);
+        BeginBoneKeyUndo(*model, frame,
+                         static_cast<std::size_t>(selectedBoneKeys + selectedMorphKeys) *
+                             mdl::kUndoKeysPerInsertion);
+        // Snapshot every marked key plus both neighbours before deleting
+        // anything, so link rewrites / interpolation rebuilds cannot
+        // contaminate the saved copies. Morph entries follow the bone
+        // entries in the same buffer (UndoOperation::BoneAndMorphKeys).
+        for (std::size_t i = 0; i < mdl::kBoneKeyCapacity; ++i) {
+            if (boneKeys[i].allocated == 0)
+                continue;
+            AppendBoneKeyToUndo(model, static_cast<int>(i));
+            AppendBoneKeyToUndo(model, static_cast<int>(boneKeys[i].previous));
+            AppendBoneKeyToUndo(model, static_cast<int>(boneKeys[i].next));
+        }
+        if (selectedMorphKeys != 0) {
+            auto& undo = CurrentUndo(model);
+            undo.operation = mdl::UndoOperation::BoneAndMorphKeys;
+            bool visited[mdl::kMorphKeyCapacity] = {};
+            const auto appendMorph = [&](std::size_t index) {
+                if (visited[index])
+                    return;
+                visited[index] = true;
+                auto& entry = undo.keySnapshots[undo.recordCount + undo.reserved0];
+                entry.index = static_cast<std::int32_t>(index);
+                std::memcpy(&entry.key, &morphKeys[index], sizeof(mdl::MorphKey));
+                ++undo.reserved0;
+            };
+            for (std::size_t i = 0; i < mdl::kMorphKeyCapacity; ++i) {
+                if (morphKeys[i].allocated == 0)
+                    continue;
+                appendMorph(i);
+                appendMorph(morphKeys[i].previous);
+                appendMorph(morphKeys[i].next);
+            }
+        }
     }
 
     for (std::size_t i = 0; i < mdl::kDisplayKeyCapacity; ++i) {
@@ -456,9 +496,6 @@ void DeleteMarkedModelKeys(mdl::ModelRecord* model, int frame) {
             continue;
         const int prev = static_cast<int>(rec.previous);
         const int next = static_cast<int>(rec.next);
-        AppendBoneKeyToUndo(model, static_cast<int>(i));
-        AppendBoneKeyToUndo(model, prev);
-        AppendBoneKeyToUndo(model, next);
         RemoveKey(boneKeys, i, boneCount);
         rec.position[0] = rec.position[1] = rec.position[2] = 0.0f;
         rec.rotation[0] = rec.rotation[1] = rec.rotation[2] = 0.0f;
@@ -493,11 +530,14 @@ void UndoModelEdit(mdl::ModelRecord* model, std::int32_t& frame) {
         auto& redo = RedoAt(model, cursor);
         const int count = undo.recordCount;
         redo.recordCount = count;
-        const bool hasKeys =
-            undo.operation == Op::BoneKeys || undo.operation == Op::ChainedBoneKeys;
-        redo.operation = hasKeys ? Op::BoneKeys : Op::BonePose;
+        const bool hasKeys = undo.operation == Op::BoneKeys ||
+                             undo.operation == Op::ChainedBoneKeys ||
+                             undo.operation == Op::BoneAndMorphKeys;
+        redo.operation = hasKeys ? undo.operation : Op::BonePose;
+        redo.reserved0 = undo.reserved0;
         if (hasKeys) {
-            ReplaceBuffer(redo.keySnapshots, count);
+            ReplaceBuffer(redo.keySnapshots,
+                          static_cast<std::size_t>(count + undo.reserved0));
             std::memset(model->keyVisitMap, 0, sizeof model->keyVisitMap);
         }
         const int poseCount = hasKeys ? static_cast<int>(model->boneCount) : count;
@@ -512,6 +552,14 @@ void UndoModelEdit(mdl::ModelRecord* model, std::int32_t& frame) {
                 const auto& saved = undo.keySnapshots[i];
                 auto& key = model->boneKeys[saved.index];
                 auto& inverse = redo.keySnapshots[i];
+                inverse.index = saved.index;
+                std::memcpy(&inverse.key, &key, sizeof key);
+                std::memcpy(&key, &saved.key, sizeof key);
+            }
+            for (int i = 0; i < undo.reserved0; ++i) {
+                const auto& saved = undo.keySnapshots[count + i];
+                auto& key = model->morphKeys[saved.index];
+                auto& inverse = redo.keySnapshots[count + i];
                 inverse.index = saved.index;
                 std::memcpy(&inverse.key, &key, sizeof key);
                 std::memcpy(&key, &saved.key, sizeof key);
@@ -541,11 +589,17 @@ void RedoModelEdit(mdl::ModelRecord* model, std::int32_t& frame) {
         }
         if (redo.operation == Op::BonePose) {
             RestorePose(*model, redo.bonePose, redo.recordCount);
-        } else if (redo.operation == Op::BoneKeys || redo.operation == Op::ChainedBoneKeys) {
+        } else if (redo.operation == Op::BoneKeys || redo.operation == Op::ChainedBoneKeys ||
+                   redo.operation == Op::BoneAndMorphKeys) {
             // Redo supplies the payload. The original edit owns the slots and frame.
             for (int i = 0; i < redo.recordCount; ++i) {
                 auto& key = model->boneKeys[undo.keySnapshots[i].index];
                 std::memcpy(&key, &redo.keySnapshots[i].key, sizeof key);
+            }
+            for (int i = 0; i < redo.reserved0; ++i) {
+                const int slot = redo.recordCount + i;
+                auto& key = model->morphKeys[undo.keySnapshots[slot].index];
+                std::memcpy(&key, &redo.keySnapshots[slot].key, sizeof key);
             }
             frame = static_cast<int>(undo.frame);
             SetFrameEdit(model, frame);

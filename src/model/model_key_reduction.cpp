@@ -100,4 +100,49 @@ std::int32_t MarkRedundantModelKeys(ModelRecord& model) {
     return deleted;
 }
 
+
+namespace {
+template <class Key>
+std::int32_t MarkThinnedTrack(Key* keys, std::uint32_t root, int interval) {
+    // Collect non-root keys in track order; keep first/last and every
+    // (interval + 1)-th key (interval 1 = delete every other key).
+    std::int32_t total = 0;
+    for (auto i = keys[root].next; i != 0; i = keys[i].next)
+        ++total;
+    if (total <= 2)
+        return 0;
+    std::int32_t marked = 0;
+    std::int32_t position = 0;
+    for (auto i = keys[root].next; i != 0; i = keys[i].next, ++position) {
+        if (position == 0 || position == total - 1)
+            continue;
+        if (position % (interval + 1) != 0) {
+            keys[i].allocated = 1;
+            ++marked;
+        }
+    }
+    return marked;
+}
+} // namespace
+
+std::int32_t MarkThinnedModelKeys(ModelRecord& model, int interval, bool bones, bool morphs) {
+    if (interval < 1)
+        interval = 1;
+    ClearModelKeySelection(model);
+    std::int32_t marked = 0;
+    if (bones) {
+        for (std::uint32_t bone = 0; bone < model.boneCount; ++bone) {
+            const BoneType type = model.boneTable[bone].type;
+            if (type == BoneType::InertTip || type == BoneType::Effector)
+                continue;
+            marked += MarkThinnedTrack(model.boneKeys, bone, interval);
+        }
+    }
+    if (morphs) {
+        for (std::uint32_t morph = 0; morph < model.morphCount; ++morph)
+            marked += MarkThinnedTrack(model.morphKeys, morph, interval);
+    }
+    return marked;
+}
+
 } // namespace mikudancestudio::mdl

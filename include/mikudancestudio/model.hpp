@@ -41,6 +41,10 @@ void SelectPhysicsOnBoneKeys(ModelRecord& model);
 // normal deletion backend; returns the number marked.
 std::int32_t MarkRedundantModelKeys(ModelRecord& model);
 
+// Mark keys for thinning: per track keep the first/last key and every
+// (interval + 1)-th key in key order (interval 1 deletes every other key).
+std::int32_t MarkThinnedModelKeys(ModelRecord& model, int interval, bool bones, bool morphs);
+
 // Five-int entries used by the post-load bone evaluation order.  This table
 // contains no pointers, so its 20-byte stride is identical on x86 and x64.
 struct BoneReference {

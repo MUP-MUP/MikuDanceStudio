@@ -87,57 +87,106 @@ void ShowSelectedMorph(HWND window, mdl::ModelRecord& model, int index) {
     panel::ShowMorphWeight(window, ids, morph.value);
 }
 
-void ClickModelTrackName(MMDApp& app, mdl::ModelRecord& model, int row) {
-    if (row >= kTimelineHitGridStride)
-        return;
-    if (!app.ShiftModifierActive()) {
-        std::fill_n(model.boneSelection, model.boneCount, 0);
-        for (int i = 0; i < model.facialFrameCount; ++i)
-            model.displayFrames[i].selected = 0;
-        model.displayKeyframesPresent = 0;
-    }
+// Anchor row for Shift range selection (identity, not row number, so
+// scrolling / collapsing between clicks does not lose it).
+struct TrackAnchor {
+    const mdl::ModelRecord* model = nullptr;
+    int record = -999; // boneListRowRecord value
+    int group = 0;     // boneListRowType value
+};
+TrackAnchor g_trackAnchor;
 
+void ClearModelTrackSelection(mdl::ModelRecord& model) {
+    std::fill_n(model.boneSelection, model.boneCount, 0);
+    for (int i = 0; i < model.facialFrameCount; ++i)
+        model.displayFrames[i].selected = 0;
+    model.displayKeyframesPresent = 0;
+}
+
+// Apply one timeline row to the selection: toggle (plain/Ctrl click) or
+// set selected (Shift range). Returns the bone index if a bone row was hit.
+int ApplyTrackRow(MMDApp& app, mdl::ModelRecord& model, int row, bool setOnly) {
     const int index = model.boneListRowRecord[row];
+    const auto group = static_cast<std::int8_t>(model.boneListRowType[row]);
+    int hitBone = -1;
     if (index >= 0) {
         auto& selected = model.boneSelection[index];
-        selected = !selected;
-        if (selected)
+        selected = setOnly ? 1 : !selected;
+        if (selected) {
             model.selectedBone = index;
-        RebuildTimelineTrackPanel(&app);
+            hitBone = index;
+        } else if (model.selectedBone == index) {
+            model.selectedBone = -1;
+        }
     } else if (index != -999) {
         const int morph = -1 - index;
         for (int i = 0; i < model.facialFrameCount; ++i) {
             auto& face = model.displayFrames[i];
             if (face.targetIndex != morph)
                 continue;
-            face.selected = !face.selected;
+            face.selected = setOnly ? 1 : !face.selected;
             if (face.selected)
                 ShowSelectedMorph(static_cast<HWND>(app.Hwnd()), model, morph);
-            RebuildTimelineTrackPanel(&app);
             break;
         }
     }
-
-    // Headers have no individual target. Toggle their members as a group.
-    const auto group = static_cast<std::int8_t>(model.boneListRowType[row]);
     if (group == 1) {
-        model.displayKeyframesPresent = !model.displayKeyframesPresent;
+        model.displayKeyframesPresent =
+            setOnly ? 1 : !model.displayKeyframesPresent;
     } else if (group == 2) {
         for (int i = 0; i < model.facialFrameCount; ++i) {
             auto& face = model.displayFrames[i];
-            face.selected = !face.selected;
+            face.selected = setOnly ? 1 : !face.selected;
         }
     } else if (group > 0) {
         for (std::uint32_t i = 0; i < model.displayBoneCount; ++i) {
             const auto& member = model.displayBones[i];
             if (member.groupIndex == group) {
                 auto& selected = model.boneSelection[member.targetIndex];
-                selected = !selected;
+                selected = setOnly ? 1 : !selected;
             }
         }
     }
-    if (group > 0)
-        RebuildTimelineTrackPanel(&app);
+    return hitBone;
+}
+
+void ClickModelTrackName(MMDApp& app, mdl::ModelRecord& model, int row) {
+    if (row >= kTimelineHitGridStride)
+        return;
+    const bool ctrl = app.CtrlModifierActive();
+    const bool shift = app.ShiftModifierActive();
+
+    if (shift && g_trackAnchor.model == &model) {
+        // Range select between the anchor row and the clicked row in
+        // current display order. Ctrl+Shift adds to the existing selection.
+        int anchorRow = -1;
+        for (int i = 0; i < kTimelineHitGridStride; ++i) {
+            if (model.boneListRowRecord[i] == g_trackAnchor.record &&
+                static_cast<std::int8_t>(model.boneListRowType[i]) == g_trackAnchor.group) {
+                anchorRow = i;
+                break;
+            }
+        }
+        if (anchorRow >= 0) {
+            if (!ctrl)
+                ClearModelTrackSelection(model);
+            const int first = std::min(anchorRow, row);
+            const int last = std::max(anchorRow, row);
+            for (int i = first; i <= last; ++i)
+                ApplyTrackRow(app, model, i, true);
+            ApplyTrackRow(app, model, row, true); // clicked row becomes active
+            RebuildTimelineTrackPanel(&app);
+            InvalidateSelectionReadouts(&app);
+            return;
+        }
+    }
+
+    if (!ctrl)
+        ClearModelTrackSelection(model);
+    ApplyTrackRow(app, model, row, false);
+    g_trackAnchor = {&model, model.boneListRowRecord[row],
+                     static_cast<std::int8_t>(model.boneListRowType[row])};
+    RebuildTimelineTrackPanel(&app);
     InvalidateSelectionReadouts(&app);
 }
 

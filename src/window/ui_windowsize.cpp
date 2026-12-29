@@ -49,8 +49,10 @@ void LayoutTimelineControls(HWND hwnd, int side, int bottom) {
     MoveCtrl(hwnd, panel::kRegisterScopeCombo, center - 118 + copyShift, bottom - 193, 100, 400);
     MoveCtrl(hwnd, panel::kSelectRangeButton, center - 4 + copyShift, bottom - 181, 60, 18);
     MoveCtrl(hwnd, panel::kExpandShrinkButton, center + 60 + copyShift, bottom - 181, 60, 18);
-    MoveCtrl(hwnd, panel::kBoneDisableButton,
-             std::max(center + 128 + copyShift, side - 27 - 56), bottom - 224, 56, 18);
+    const int boneDisableX = std::max(center + 128 + copyShift + 144, side - 27 - 56);
+    MoveCtrl(hwnd, panel::kBoneDisableButton, boneDisableX, bottom - 224, 56, 18);
+    MoveCtrl(hwnd, panel::kThinKeysButton, boneDisableX - 72, bottom - 224, 68, 18);
+    MoveCtrl(hwnd, panel::kDeleteRedundantKeysButton, boneDisableX - 144, bottom - 224, 68, 18);
 }
 
 void LayoutModelAndCameraControls(HWND hwnd, int bottom) {

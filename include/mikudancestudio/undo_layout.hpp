@@ -29,6 +29,9 @@ enum class UndoOperation : std::int32_t {
     BoneKeys = 2,
     BonePoseWithFrame = 3,
     ChainedBoneKeys = 4,
+    // Custom: bone entries [0, recordCount) followed by reserved0 morph
+    // entries (index + MorphKey payload) in the same keySnapshots buffer.
+    BoneAndMorphKeys = 5,
 };
 
 // One displaced timeline slot; the key index is independent of its bone owner.

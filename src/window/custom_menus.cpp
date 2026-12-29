@@ -15,14 +15,18 @@
 #include <algorithm>
 #include <map>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
+#include <cstring>
 #include <vector>
 
 #include "file_dialog.hpp"
 #include "mikudancestudio/menu_commands.h"
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/panel_controls.hpp"
+#include "mikudancestudio/model.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
+#include "../model/bone_position.hpp"
 
 namespace mikudancestudio {
 namespace {
@@ -94,6 +98,107 @@ void SavePipSettings(MMDApp& app) {
         fprintf(stream, "%d %d\n", g_pipPosition, g_pipSizePercent);
         fclose(stream);
     }
+}
+
+// ---- bone-freeze options (Data\bone_freeze.txt: poseMode cameraAuto) ----
+bool g_freezeLoaded = false;
+struct CameraSnapshot {
+    bool valid = false;
+    float pitch = 0, yaw = 0, roll = 0, offsetX = 0, offsetY = 0, distance = -45;
+};
+CameraSnapshot g_freezeCamera;
+
+void LoadFreezeSettings(MMDApp& app) {
+    if (g_freezeLoaded)
+        return;
+    g_freezeLoaded = true;
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"bone_freeze.txt").c_str(), L"rt") == 0 && stream) {
+        int pose = 0, camera = 0;
+        if (fscanf_s(stream, "%d %d", &pose, &camera) == 2) {
+            SetBoneFreezePoseMode(pose);
+            SetBoneFreezeCameraAuto(camera != 0);
+        }
+        fclose(stream);
+    }
+}
+
+void SaveFreezeSettings(MMDApp& app) {
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"bone_freeze.txt").c_str(), L"wt") == 0 && stream) {
+        fprintf(stream, "%d %d\n", BoneFreezePoseMode(), BoneFreezeCameraAuto() ? 1 : 0);
+        fclose(stream);
+    }
+}
+
+void ApplyInitialPose(MMDApp& app) {
+    for (int slot = 0; slot < kModelSlotCount; ++slot) {
+        auto* model = app.ModelSlot(slot);
+        if (!model || !model->boneTable)
+            continue;
+        for (std::uint32_t i = 0; i < model->boneCount; ++i) {
+            auto& bone = model->boneTable[i];
+            bone.trans[0] = bone.trans[1] = bone.trans[2] = 0.0f;
+            bone.rotQuat[0] = bone.rotQuat[1] = bone.rotQuat[2] = 0.0f;
+            bone.rotQuat[3] = 1.0f;
+        }
+    }
+}
+
+// Move the edit camera in front of the selected model's face.
+void PlaceCameraAtFace(MMDApp& app) {
+    auto* model = app.SelectedModel();
+    if (!model || !model->boneTable || app.CameraMode())
+        return;
+    int head = -1;
+    for (std::uint32_t i = 0; i < model->boneCount && head < 0; ++i) {
+        const auto& bone = model->boneTable[i];
+        if (!std::strcmp(bone.name, "\x93\xaa") || !std::strcmp(bone.nameEn, "head") ||
+            !std::strcmp(bone.nameEn, "Head"))
+            head = static_cast<int>(i);
+    }
+    if (head < 0) {
+        for (std::uint32_t i = 0; i < model->boneCount && head < 0; ++i)
+            if (!std::strcmp(model->boneTable[i].name, "\x8e\xf1"))
+                head = static_cast<int>(i);
+    }
+    if (head < 0)
+        head = model->centerBone;
+    if (head < 0 || static_cast<unsigned>(head) >= model->boneCount)
+        return;
+    float headPos[3];
+    BoneWorldPosition(headPos, model->boneTable[head]);
+    // Reference focus, mirroring render/camera.cpp ReferencePoint().
+    float focus[3] = {0, 0, 0};
+    if (app.CameraReferenceMode() == CameraAttachmentReference::ModelRoot &&
+        static_cast<unsigned>(model->centerBone) < model->boneCount) {
+        const auto& m = model->boneTable[model->centerBone].matInit;
+        focus[0] = m[12]; focus[1] = m[13]; focus[2] = m[14];
+    } else if (app.CameraReferenceMode() == CameraAttachmentReference::SelectedBone &&
+               model->selectedBone >= 0 &&
+               static_cast<unsigned>(model->selectedBone) < model->boneCount) {
+        BoneWorldPosition(focus, model->boneTable[model->selectedBone]);
+    }
+    g_freezeCamera = {true, app.CameraPitch(), app.CameraYaw(), app.CameraRoll(),
+                      app.ViewOffsetX(), app.ViewOffsetY(), app.CameraDistance()};
+    app.CameraPitch() = app.CameraYaw() = app.CameraRoll() = 0.0f;
+    app.ViewOffsetX() = headPos[0] - focus[0];
+    app.ViewOffsetY() = headPos[1] - focus[1];
+    app.CameraDistance() = (headPos[2] - focus[2]) - 12.0f;
+    PostViewRefresh(&app);
+}
+
+void RestoreFreezeCamera(MMDApp& app) {
+    if (!g_freezeCamera.valid)
+        return;
+    app.CameraPitch() = g_freezeCamera.pitch;
+    app.CameraYaw() = g_freezeCamera.yaw;
+    app.CameraRoll() = g_freezeCamera.roll;
+    app.ViewOffsetX() = g_freezeCamera.offsetX;
+    app.ViewOffsetY() = g_freezeCamera.offsetY;
+    app.CameraDistance() = g_freezeCamera.distance;
+    g_freezeCamera.valid = false;
+    PostViewRefresh(&app);
 }
 
 void SetBgMode(MMDApp& app, int mode) {
@@ -599,6 +704,14 @@ void SyncCustomMenuChecks(MMDApp* app) {
                                                         : MDS_CMD_PIP_SIZE_MEDIUM;
         CheckMenuRadioItem(g_optionsMenu, MDS_CMD_PIP_SIZE_SMALL, MDS_CMD_PIP_SIZE_LARGE,
                            pipSizeId, MF_BYCOMMAND);
+        LoadFreezeSettings(*app);
+        CheckMenuRadioItem(g_optionsMenu, MDS_CMD_FREEZE_POSE_CURRENT,
+                           MDS_CMD_FREEZE_POSE_INITIAL,
+                           MDS_CMD_FREEZE_POSE_CURRENT +
+                               static_cast<UINT>(BoneFreezePoseMode()),
+                           MF_BYCOMMAND);
+        CheckMenuItem(g_optionsMenu, MDS_CMD_FREEZE_CAMERA_AUTO,
+                      MF_BYCOMMAND | (BoneFreezeCameraAuto() ? MF_CHECKED : MF_UNCHECKED));
     }
 }
 
@@ -743,6 +856,19 @@ void SetupCustomMenus(MMDApp* app) {
                 english ? L"Size" : L"サイズ");
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(pipMenu),
                 english ? L"Camera PiP" : L"カメラ小窓");
+    LoadFreezeSettings(*app);
+    HMENU freezeMenu = CreatePopupMenu();
+    HMENU freezePoseMenu = CreatePopupMenu();
+    AppendMenuW(freezePoseMenu, MF_STRING, MDS_CMD_FREEZE_POSE_CURRENT,
+                english ? L"Current frame pose" : L"現在フレームのポーズ");
+    AppendMenuW(freezePoseMenu, MF_STRING, MDS_CMD_FREEZE_POSE_INITIAL,
+                english ? L"Initial pose" : L"モデル初期ポーズ");
+    AppendMenuW(freezeMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(freezePoseMenu),
+                english ? L"Freeze pose" : L"停止ポーズ");
+    AppendMenuW(freezeMenu, MF_STRING, MDS_CMD_FREEZE_CAMERA_AUTO,
+                english ? L"Auto-place camera at face" : L"カメラを顔の正面へ自動配置");
+    AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(freezeMenu),
+                english ? L"Bone freeze" : L"ボーン無効");
     AppendMenuW(g_optionsMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_oldMenuCopy),
                 english ? L"Legacy menu" : L"旧メニュー");
@@ -785,6 +911,27 @@ void SetupCustomMenus(MMDApp* app) {
                              SendMessageW(ref, WM_GETFONT, 0, 0), TRUE);
         }
     }
+    const struct {
+        int id;
+        const wchar_t* jp;
+        const wchar_t* en;
+    } kKeyButtons[] = {
+        {panel::kDeleteRedundantKeysButton, L"不要キー削除", L"Redundant"},
+        {panel::kThinKeysButton, L"キー間引き", L"Thin keys"},
+    };
+    for (const auto& spec : kKeyButtons) {
+        if (GetDlgItem(window, spec.id))
+            continue;
+        HWND button = CreateWindowExW(
+            0, L"BUTTON", english ? spec.en : spec.jp, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            0, 0, 68, 18, window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(spec.id)),
+            static_cast<HINSTANCE>(app->HInstance()), nullptr);
+        if (button) {
+            if (HWND ref = GetDlgItem(window, panel::kCopyFramesButton))
+                SendMessageW(button, WM_SETFONT, SendMessageW(ref, WM_GETFONT, 0, 0), TRUE);
+        }
+    }
     EnumChildWindows(window, DarkenChild, 0);
     InvalidateRect(window, nullptr, TRUE);
 }
@@ -802,16 +949,182 @@ int CameraPipSizePercent() {
 }
 
 
+// ---- key-thinning dialog (code-built modal) ----
+struct ThinDialogState {
+    HWND intervalEdit = nullptr;
+    HWND boneCheck = nullptr;
+    HWND morphCheck = nullptr;
+    bool accepted = false;
+    int interval = 1;
+    bool bones = true;
+    bool morphs = false;
+};
+
+LRESULT CALLBACK ThinDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto* state = reinterpret_cast<ThinDialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (message == WM_CREATE) {
+        auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        state = static_cast<ThinDialogState*>(create->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
+        const HINSTANCE instance = create->hInstance;
+        CreateWindowExW(0, L"STATIC", L"何frameおきに削除（1 = 1つおき）",
+                        WS_CHILD | WS_VISIBLE, 12, 12, 220, 18, hwnd, nullptr, instance, nullptr);
+        state->intervalEdit = CreateWindowExW(
+            WS_EX_CLIENTEDGE, L"EDIT", L"1",
+            WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL, 12, 34, 60, 22, hwnd, nullptr,
+            instance, nullptr);
+        state->boneCheck = CreateWindowExW(
+            0, L"BUTTON", L"ボーン", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP, 12, 66,
+            90, 20, hwnd, nullptr, instance, nullptr);
+        SendMessageW(state->boneCheck, BM_SETCHECK, BST_CHECKED, 0);
+        state->morphCheck = CreateWindowExW(
+            0, L"BUTTON", L"モーフ", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP, 110, 66,
+            90, 20, hwnd, nullptr, instance, nullptr);
+        CreateWindowExW(0, L"BUTTON", L"実行",
+                        WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 70, 100, 70, 26,
+                        hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)), instance,
+                        nullptr);
+        CreateWindowExW(0, L"BUTTON", L"キャンセル",
+                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 150, 100, 80, 26, hwnd,
+                        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), instance,
+                        nullptr);
+        SetFocus(state->intervalEdit);
+        return 0;
+    }
+    if (message == WM_COMMAND && state) {
+        if (LOWORD(wParam) == IDOK) {
+            wchar_t text[32] = {};
+            GetWindowTextW(state->intervalEdit, text, static_cast<int>(_countof(text)));
+            state->interval = std::max(1, _wtoi(text));
+            state->bones = SendMessageW(state->boneCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            state->morphs = SendMessageW(state->morphCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            state->accepted = state->bones || state->morphs;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        if (LOWORD(wParam) == IDCANCEL) {
+            DestroyWindow(hwnd);
+            return 0;
+        }
+    }
+    if (message == WM_CLOSE) {
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+bool ShowThinDialog(MMDApp& app, ThinDialogState& state) {
+    static bool registered = false;
+    const HINSTANCE instance = static_cast<HINSTANCE>(app.HInstance());
+    if (!registered) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = ThinDialogProc;
+        wc.hInstance = instance;
+        wc.lpszClassName = L"MdsThinKeysDialog";
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        if (!RegisterClassW(&wc))
+            return false;
+        registered = true;
+    }
+    HWND parent = app.MainWindow();
+    RECT parentRect{};
+    GetWindowRect(parent, &parentRect);
+    HWND dialog = CreateWindowExW(
+        WS_EX_DLGMODALFRAME, L"MdsThinKeysDialog", L"キー間引き",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU, parentRect.left + 200, parentRect.top + 200, 256, 168,
+        parent, nullptr, instance, &state);
+    if (!dialog)
+        return false;
+    EnableWindow(parent, FALSE);
+    ShowWindow(dialog, SW_SHOW);
+    MSG msg{};
+    while (IsWindow(dialog) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (!IsDialogMessageW(dialog, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    EnableWindow(parent, TRUE);
+    SetForegroundWindow(parent);
+    return state.accepted;
+}
+
+void ReportDeletedKeys(MMDApp& app, int deleted, const wchar_t* title) {
+    wchar_t text[128];
+    swprintf_s(text, app.EnglishUI() ? L"%d keys were deleted." : L"%d 個のキーを削除しました。",
+               deleted);
+    MessageBoxW(app.MainWindow(), text, title, MB_OK | MB_TOPMOST);
+}
+
 bool HandleCustomMenuCommand(MMDApp* app, int id) {
     if (id == panel::kBoneDisableButton) {
+        LoadFreezeSettings(*app);
         SetBoneAnimationDisabled(!BoneAnimationDisabled());
-        if (!BoneAnimationDisabled()) {
+        if (BoneAnimationDisabled()) {
+            if (BoneFreezePoseMode() == 1)
+                ApplyInitialPose(*app);
+            if (BoneFreezeCameraAuto())
+                PlaceCameraAtFace(*app);
+        } else {
+            RestoreFreezeCamera(*app);
             // Resync every model to the current frame after the freeze.
             for (int slot = 0; slot < kModelSlotCount; ++slot)
                 if (auto* model = app->ModelSlot(slot))
                     SeekModelFrame(*model, app->state.currentFrame,
                                    app->PlaybackPhysicsMode());
         }
+        InvalidateRect(app->MainWindow(), nullptr, FALSE);
+        return true;
+    }
+    if (id == MDS_CMD_FREEZE_POSE_CURRENT || id == MDS_CMD_FREEZE_POSE_INITIAL) {
+        LoadFreezeSettings(*app);
+        SetBoneFreezePoseMode(id - MDS_CMD_FREEZE_POSE_CURRENT);
+        SaveFreezeSettings(*app);
+        if (BoneAnimationDisabled() && BoneFreezePoseMode() == 1)
+            ApplyInitialPose(*app);
+        SyncCustomMenuChecks(app);
+        InvalidateRect(app->MainWindow(), nullptr, FALSE);
+        return true;
+    }
+    if (id == MDS_CMD_FREEZE_CAMERA_AUTO) {
+        LoadFreezeSettings(*app);
+        SetBoneFreezeCameraAuto(!BoneFreezeCameraAuto());
+        SaveFreezeSettings(*app);
+        if (BoneAnimationDisabled()) {
+            if (BoneFreezeCameraAuto())
+                PlaceCameraAtFace(*app);
+            else
+                RestoreFreezeCamera(*app);
+        }
+        SyncCustomMenuChecks(app);
+        InvalidateRect(app->MainWindow(), nullptr, FALSE);
+        return true;
+    }
+    if (id == panel::kDeleteRedundantKeysButton || id == panel::kThinKeysButton) {
+        if (app->CameraMode())
+            return true;
+        auto* model = app->SelectedModel();
+        if (!model)
+            return true;
+        int marked = 0;
+        const wchar_t* title = id == panel::kDeleteRedundantKeysButton ? L"不要キー削除"
+                                                                        : L"キー間引き";
+        if (id == panel::kDeleteRedundantKeysButton) {
+            marked = mdl::MarkRedundantModelKeys(*model);
+        } else {
+            ThinDialogState state;
+            if (!ShowThinDialog(*app, state))
+                return true;
+            marked = mdl::MarkThinnedModelKeys(*model, state.interval, state.bones,
+                                               state.morphs);
+        }
+        if (marked > 0) {
+            DeleteMarkedKeyframes(app);
+            app->SceneModified() = 1;
+        }
+        ReportDeletedKeys(*app, marked, title);
         InvalidateRect(app->MainWindow(), nullptr, FALSE);
         return true;
     }
