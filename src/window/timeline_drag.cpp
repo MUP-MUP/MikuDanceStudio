@@ -28,6 +28,11 @@ struct DragSelectionSnapshot {
     std::vector<std::pair<int, int>> accessory; // slot, index
 };
 DragSelectionSnapshot g_snapshot;
+// Keys marked by the current drag rectangle (including collapsed-group
+// members, which have no hit cell). Clearing these plus the snapshot on
+// every recompute makes shrinking the rectangle deselect keys that fall
+// outside it, for grouped rows too.
+std::vector<int> g_touchedDisplay, g_touchedMorph, g_touchedBone;
 // Last cell bounds applied during a box drag; unchanged bounds mean the
 // selection is unchanged and only the box outline needs repainting.
 int g_lastFirstCol = -1, g_lastLastCol = -1, g_lastFirstRow = -1, g_lastLastRow = -1;
@@ -70,6 +75,14 @@ void ClearSnapshotKeys(MMDApp& app) {
         clear(model->boneKeys, g_snapshot.bone);
     }
 }
+void ClearTouchedKeys(MMDApp& app) {
+    if (auto* model = app.SelectedModel()) {
+        for (int i : g_touchedDisplay) model->displayKeys[i].allocated = 0;
+        for (int i : g_touchedMorph) model->morphKeys[i].allocated = 0;
+        for (int i : g_touchedBone) model->boneKeys[i].allocated = 0;
+    }
+    g_touchedDisplay.clear(); g_touchedMorph.clear(); g_touchedBone.clear();
+}
 void RestoreSnapshotKeys(MMDApp& app) {
     if (!g_snapshot.valid) return;
     if (g_snapshot.cameraMode) {
@@ -90,6 +103,7 @@ void TakeSnapshot(MMDApp& app) {
     g_snapshot.valid = true;
     g_snapshot.cameraMode = app.CameraMode() != 0;
     g_lastFirstCol = g_lastLastCol = g_lastFirstRow = g_lastLastRow = -1;
+    g_touchedDisplay.clear(); g_touchedMorph.clear(); g_touchedBone.clear();
     if (g_snapshot.cameraMode) {
         SnapshotKeys(app.CameraKeys(), mdl::kTimelineKeyCapacity, &mdl::CameraKey::selected, g_snapshot.camera);
         SnapshotKeys(app.LightKeys(), mdl::kTimelineKeyCapacity, &mdl::LightKey::selected, g_snapshot.light);
@@ -214,35 +228,52 @@ void SelectGlobalBox(MMDApp& app, CellRange columns, int top, int bottom) {
 }
 
 void SelectModelBox(MMDApp& app, mdl::ModelRecord& model, CellRange columns, CellRange rows) {
-    {
-        ClearSnapshotKeys(app);
-        // MMD resets the display and bone roots explicitly, leaving the morph root alone.
-        model.displayKeys[0].allocated = 0;
-        model.boneKeys[0].allocated = 0;
-        for (std::size_t cell = 0; cell < std::size(app.state.rowHitBone); ++cell) {
-            if (const int hit = app.state.rowHitIk[cell]; hit > 0)
-                model.displayKeys[hit].allocated = 0;
-            if (const int hit = app.state.rowHitMorph[cell]; hit > 0)
-                model.morphKeys[hit].allocated = 0;
-            if (const int hit = app.state.rowHitBone[cell]; hit > 0)
-                model.boneKeys[hit].allocated = 0;
-        }
-        if (app.ShiftModifierActive())
-            RestoreSnapshotKeys(app);
-    }
+    ClearTouchedKeys(app);
+    ClearSnapshotKeys(app);
+    model.displayKeys[0].allocated = 0;
+    model.boneKeys[0].allocated = 0;
+    if (app.ShiftModifierActive())
+        RestoreSnapshotKeys(app);
     const auto mark = static_cast<std::uint8_t>(!app.CtrlModifierActive());
-    const auto select = [mark](auto* keys, int hit) {
-        if (hit > 0 || hit == kTimelineRootHit)
-            keys[hit == kTimelineRootHit ? 0 : hit].allocated = mark;
+    const auto select = [mark](auto* keys, int hit, std::vector<int>& touched) {
+        if (hit > 0 || hit == kTimelineRootHit) {
+            const int index = hit == kTimelineRootHit ? 0 : hit;
+            keys[index].allocated = mark;
+            touched.push_back(index);
+        }
     };
     VisitTimelineSelectionCells(columns.first, columns.last, rows.first, rows.last,
                                 [&](std::size_t cell, int) {
-                                    select(model.displayKeys, app.state.rowHitIk[cell]);
-                                    select(model.morphKeys, app.state.rowHitMorph[cell]);
-                                    select(model.boneKeys, app.state.rowHitBone[cell]);
+                                    select(model.displayKeys, app.state.rowHitIk[cell], g_touchedDisplay);
+                                    select(model.morphKeys, app.state.rowHitMorph[cell], g_touchedMorph);
+                                    select(model.boneKeys, app.state.rowHitBone[cell], g_touchedBone);
                                 });
-
-    // Collapsed rows represent multiple keys. PanelPaint visits their members.
+    // Collapsed (grouped) rows: mark every member key in the rectangle
+    // here and record it as touched, instead of relying on PanelPaint,
+    // so the next recompute can clear members that fall outside.
+    const int scroll = app.state.timelineStartFrame;
+    const auto markGrouped = [&](auto* keys, std::uint32_t count, const auto& links,
+                                 std::vector<int>& touched) {
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const int link = links[i];
+            if (link >= 0) continue;
+            const int row = -link;
+            if (row < rows.first || row >= rows.last) continue;
+            int index = static_cast<int>(i);
+            do {
+                auto& key = keys[index];
+                const int column = static_cast<int>(key.frame) - scroll;
+                if (column >= columns.last) break;
+                if (column >= columns.first) {
+                    key.allocated = mark;
+                    touched.push_back(index);
+                }
+                index = static_cast<int>(key.next);
+            } while (index);
+        }
+    };
+    markGrouped(model.morphKeys, model.morphCount, model.morphTimelineRows, g_touchedMorph);
+    markGrouped(model.boneKeys, model.boneCount, model.boneTimelineRows, g_touchedBone);
     app.TimelineRangeFirstColumn() = columns.first;
     app.TimelineRangeLastColumn() = columns.last;
     app.TimelineRangeFirstRow() = rows.first;
@@ -264,20 +295,29 @@ void UpdateSelectionBox(MMDApp& app) {
     // skip the full panel repaint (background, ruler, every key marker)
     // and repaint just the union of the old/new box outlines; the box is
     // drawn as a WM_PAINT overlay.
-    const int boxLeft = std::min(x, app.MouseX()), boxRight = std::max(x, app.MouseX());
+    // Invalidate using the exact clamped rectangle WM_PAINT draws;
+    // using the raw mouse box left ghost edges when the mouse was
+    // beyond the clamp bounds.
+    RECT client{};
+    GetClientRect(static_cast<HWND>(app.Hwnd()), &client);
+    const int drawMx = std::clamp(app.MouseX(), 97, app.SidebarWidth() - 16);
+    const int drawMy = std::clamp(app.MouseY(), TimelineOriginY() + 67,
+                                  static_cast<int>(client.bottom) - 251);
+    const int boxLeft = std::min(x, drawMx), boxRight = std::max(x, drawMx);
+    const int boxTop = std::min(y, drawMy), boxBottom = std::max(y, drawMy);
     if (columns.first == g_lastFirstCol && columns.last == g_lastLastCol &&
         rows.first == g_lastFirstRow && rows.last == g_lastLastRow) {
-        RECT rc{std::min(boxLeft, g_lastBoxLeft) - 2, std::min(top, g_lastBoxTop) - 2,
-                std::max(boxRight, g_lastBoxRight) + 3, std::max(bottom, g_lastBoxBottom) + 3};
+        RECT rc{std::min(boxLeft, g_lastBoxLeft) - 2, std::min(boxTop, g_lastBoxTop) - 2,
+                std::max(boxRight, g_lastBoxRight) + 3, std::max(boxBottom, g_lastBoxBottom) + 3};
         InvalidateRect(static_cast<HWND>(app.Hwnd()), &rc, FALSE);
-        g_lastBoxLeft = boxLeft; g_lastBoxTop = top;
-        g_lastBoxRight = boxRight; g_lastBoxBottom = bottom;
+        g_lastBoxLeft = boxLeft; g_lastBoxTop = boxTop;
+        g_lastBoxRight = boxRight; g_lastBoxBottom = boxBottom;
         return;
     }
     g_lastFirstCol = columns.first; g_lastLastCol = columns.last;
     g_lastFirstRow = rows.first; g_lastLastRow = rows.last;
-    g_lastBoxLeft = boxLeft; g_lastBoxTop = top;
-    g_lastBoxRight = boxRight; g_lastBoxBottom = bottom;
+    g_lastBoxLeft = boxLeft; g_lastBoxTop = boxTop;
+    g_lastBoxRight = boxRight; g_lastBoxBottom = boxBottom;
     if (app.CameraMode())
         SelectGlobalBox(app, columns, top, bottom);
     else if (auto* model = app.SelectedModel())
@@ -374,6 +414,7 @@ void BeginTimelineDrag(MMDApp& app) {
         return;
 
     app.DraggingTimelineKeys() = 0;
+    TakeSnapshot(app); // pre-click state, so shrink restores it exactly
     if (app.CameraMode()) {
         if (auto* selected = GlobalSelection(app, column, row))
             ClickKey(app, *selected);
@@ -388,10 +429,39 @@ void BeginTimelineDrag(MMDApp& app) {
     app.TimelineDragActive() = 1;
     app.SelectionBoxAnchorX() = app.MouseX() - kTimelinePanelLeft;
     app.SelectionBoxAnchorY() = app.MouseY() - TimelinePanelTop();
-    if (app.DraggingTimelineKeys())
+    if (app.DraggingTimelineKeys()) {
         CaptureDragSelection(app);
-    else
-        TakeSnapshot(app);
+    } else if (!app.CameraMode()) {
+        // Record keys the initial click toggled/marked (including
+        // collapsed-group members) so the first rectangle recompute
+        // can clear them if they fall outside the rectangle.
+        if (auto* model = app.SelectedModel()) {
+            const auto cell = TimelineCell(column, row);
+            if (const int hit = app.state.rowHitIk[cell]; hit > 0)
+                g_touchedDisplay.push_back(hit);
+            if (const int hit = app.state.rowHitMorph[cell]; hit > 0)
+                g_touchedMorph.push_back(hit);
+            if (const int hit = app.state.rowHitBone[cell]; hit > 0)
+                g_touchedBone.push_back(hit);
+            const int scroll = app.state.timelineStartFrame;
+            const auto recordGrouped = [&](auto* keys, std::uint32_t count, const auto& links,
+                                           std::vector<int>& touched) {
+                for (std::uint32_t i = 0; i < count; ++i) {
+                    if (links[i] != -row) continue;
+                    int index = static_cast<int>(i);
+                    do {
+                        auto& key = keys[index];
+                        if (static_cast<int>(key.frame) - scroll > column) break;
+                        if (static_cast<int>(key.frame) - scroll == column)
+                            touched.push_back(index);
+                        index = static_cast<int>(key.next);
+                    } while (index);
+                }
+            };
+            recordGrouped(model->morphKeys, model->morphCount, model->morphTimelineRows, g_touchedMorph);
+            recordGrouped(model->boneKeys, model->boneCount, model->boneTimelineRows, g_touchedBone);
+        }
+    }
     PanelPaint(&app);
     app.ClearTimelineRange();
     SelectionReeval(&app);
@@ -411,6 +481,7 @@ void EndTimelineDrag(MMDApp& app) {
     app.TimelineDragActive() = 0;
     app.DraggingTimelineKeys() = 0;
     g_snapshot = {};
+    g_touchedDisplay.clear(); g_touchedMorph.clear(); g_touchedBone.clear();
     g_lastFirstCol = g_lastLastCol = g_lastFirstRow = g_lastLastRow = -1;
     PanelPaint(&app);
     app.ClearTimelineRange();

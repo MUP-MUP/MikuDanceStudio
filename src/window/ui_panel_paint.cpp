@@ -122,9 +122,11 @@ struct TimelinePanel {
         if (app.TimelineRangeFirstColumn() <= column && column < app.TimelineRangeLastColumn() &&
             app.TimelineRangeFirstRow() <= row && row < app.TimelineRangeLastRow()) {
             selected = !app.CtrlModifierActive() && !(bone && app.TimelineRangeApplyEnabled());
-        } else if (!app.ShiftModifierActive()) {
-            selected = 0;
         }
+        // Outside the rectangle: leave as-is. The drag recompute has
+        // already restored the pre-drag snapshot (Shift) or cleared
+        // selection (plain), so clearing here would break Shift+drag
+        // shrink for collapsed-group members.
     }
 
     template <class Key>
@@ -183,7 +185,9 @@ struct TimelinePanel {
 void DrawTrackBackground(MMDApp* app, HDC panel) {
     const int sidebar = app->SidebarWidth();
     const int listW = app->Renderer()->screenWidth;
-    const int listH = app->Renderer()->screenHeight;
+    RECT client{};
+    GetClientRect(static_cast<HWND>(app->Hwnd()), &client);
+    const int listH = std::max(0, static_cast<int>(client.bottom) - 248 - TimelineOriginY());
     // Restore the clean background before drawing the ruler and keys.
     HDC dc = CreateCompatibleDC(nullptr);
     SelectObject(dc, reinterpret_cast<HGDIOBJ>(app->state.bmpPanelSpare));
@@ -212,7 +216,9 @@ void DrawTrackBackground(MMDApp* app, HDC panel) {
 }
 
 void DrawTimelineRuler(MMDApp* app, HDC panel, int scroll, int columns) {
-    const int listH = app->Renderer()->screenHeight;
+    RECT client{};
+    GetClientRect(static_cast<HWND>(app->Hwnd()), &client);
+    const int listH = std::max(0, static_cast<int>(client.bottom) - 248 - TimelineOriginY());
     for (int column = 0; column < columns; ++column) {
         const int x = kTimelineFirstFrameX + column * kTimelineFrameColumnWidth;
         const int frame = scroll + column;
@@ -237,10 +243,13 @@ void DrawTimelineRuler(MMDApp* app, HDC panel, int scroll, int columns) {
             line = CreatePen(PS_SOLID, 1, color);
             lineColorCached = color;
         }
-        const auto oldPen = SelectObject(panel, line);
+        static HPEN selectedPen = nullptr;
+        if (selectedPen != line) {
+            SelectObject(panel, line);
+            selectedPen = line;
+        }
         MoveToEx(panel, x, kGridTopY, nullptr);
         LineTo(panel, x, listH);
-        SelectObject(panel, oldPen);
     }
 }
 
@@ -298,7 +307,8 @@ void PanelPaint(MMDApp* app) {
 
     RECT rc{};
     GetClientRect(static_cast<HWND>(app->Hwnd()), &rc);
-    PostViewRefresh(app);
+    if (!app->TimelineDragActive() || app->DraggingTimelineKeys())
+        PostViewRefresh(app);
     rc.bottom -= kTimelineTrackBottomInset;
     rc.left = kTimelinePanelLeft;
     rc.top = TimelinePanelTop();

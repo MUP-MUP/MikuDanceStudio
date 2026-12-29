@@ -82,6 +82,35 @@ void HandleWindowPaint(MMDApp* app) {
     GetClientRect(hwnd, &rc);
     HDC hdc = BeginPaint(hwnd, &ps);
 
+    // Fast path during timeline box drag: the invalid region is only
+    // the timeline strip/panel, so blit those layers and the box
+    // instead of redrawing every label and re-driving a frame. The
+    // full handler per mouse move was the remaining drag lag, and
+    // FrameDriver repaints could redraw the box at a newer mouse
+    // position without erasing the previous one (ghost rectangles).
+    if (app->TimelineDragActive() && !app->DraggingTimelineKeys() &&
+        ps.rcPaint.top >= TimelineOriginY() && ps.rcPaint.bottom <= rc.bottom - 160) {
+        const int side = app->SidebarWidth();
+        const int top = TimelineOriginY();
+        BitBlt(hdc, 6, top, side - 10, 50, app->TimelineDC(), 0, 0, SRCCOPY);
+        BitBlt(hdc, 6, top + 50, side - 25, rc.bottom - 298 - top, app->PanelDC(), 0, 0, SRCCOPY);
+        static const HPEN boxPen = CreatePen(PS_SOLID, 1, 0xBFD42D);
+        const auto oldPen = SelectObject(hdc, boxPen);
+        const auto oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        const int ax = app->SelectionBoxAnchorX() + 6;
+        const int ay = app->SelectionBoxAnchorY() + top + 50;
+        const int mx = std::clamp(app->MouseX(), 97, side - 16);
+        const int my = std::clamp(static_cast<int>(app->MouseY()), static_cast<int>(top + 67),
+                                  static_cast<int>(rc.bottom - 251));
+        Rectangle(hdc, std::min(ax, mx), std::min(ay, my), std::max(ax, mx),
+                  std::max(ay, my));
+        SelectObject(hdc, oldPen);
+        SelectObject(hdc, oldBrush);
+        EndPaint(hwnd, &ps);
+        app->state.messageSeen = 1;
+        return;
+    }
+
     HPEN pen = CreatePen(0, 1, app->ThemeColor(UiThemeColor::WindowFill));
     HBRUSH brush = CreateSolidBrush(app->ThemeColor(UiThemeColor::WindowFill));
     HGDIOBJ oldPen = SelectObject(hdc, pen);
