@@ -1,0 +1,473 @@
+// Custom top-level menus appended after the original menu bar:
+//   Alembic書き出し | スクリプト | オプション (rightmost)
+// オプション > 旧メニュー holds a deep copy of every pre-existing
+// top-level menu (same command IDs), so the original commands stay
+// reachable while the menu layout is reorganised. Also hosts the
+// viewport background colour choice, recent Lua scripts, and the
+// dark-button subclass painter.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <Windows.h>
+#include <commctrl.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "mikudancestudio/menu_commands.h"
+#include "mikudancestudio/mmd_app.hpp"
+#include "mikudancestudio/ported_funcs.hpp"
+
+namespace mikudancestudio {
+namespace {
+
+HMENU g_scriptMenu = nullptr;
+HMENU g_optionsMenu = nullptr;
+HMENU g_oldMenuCopy = nullptr; // オプション > 旧メニュー (copies live under it)
+std::vector<HMENU> g_originalSubmenus; // parallel to copies under g_oldMenuCopy
+std::vector<std::wstring> g_recentScripts;
+bool g_recentScriptsLoaded = false;
+constexpr std::size_t kRecentScriptLimit = 5;
+
+// ---- viewport background colour (persisted in Data\viewport_bg.txt) ----
+enum BgMode { kBgWhite = 0, kBgGray, kBgDarkGray, kBgBlack };
+int g_bgMode = -1; // loaded lazily
+int g_lastBlackFlag = -1;
+
+std::wstring DataPath(MMDApp& app, const wchar_t* name) {
+    return std::wstring(app.ExeDir()) + L"Data\\" + name;
+}
+
+int LoadBgMode(MMDApp& app) {
+    if (g_bgMode >= 0)
+        return g_bgMode;
+    g_bgMode = kBgWhite;
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"viewport_bg.txt").c_str(), L"rt") == 0 && stream) {
+        int value = 0;
+        if (fscanf_s(stream, "%d", &value) == 1 && value >= kBgWhite && value <= kBgBlack)
+            g_bgMode = value;
+        fclose(stream);
+    }
+    return g_bgMode;
+}
+
+void SaveBgMode(MMDApp& app) {
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"viewport_bg.txt").c_str(), L"wt") == 0 && stream) {
+        fprintf(stream, "%d\n", g_bgMode);
+        fclose(stream);
+    }
+}
+
+void SetBgMode(MMDApp& app, int mode) {
+    g_bgMode = mode;
+    // Keep the standard PMM black-background flag consistent so projects
+    // handed back to original MMD keep black/white semantics.
+    app.state.blackBackgroundEnabled = mode == kBgBlack ? 1 : 0;
+    g_lastBlackFlag = app.state.blackBackgroundEnabled;
+    SaveBgMode(app);
+    SyncCustomMenuChecks(&app);
+    InvalidateRect(app.MainWindow(), nullptr, FALSE);
+}
+
+// ---- recent scripts (Data\recent_scripts.txt, UTF-8) ----
+void LoadRecentScripts(MMDApp& app) {
+    if (g_recentScriptsLoaded)
+        return;
+    g_recentScriptsLoaded = true;
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"recent_scripts.txt").c_str(), L"rb") != 0 || !stream)
+        return;
+    char line[1024];
+    while (std::fgets(line, sizeof(line), stream) &&
+           g_recentScripts.size() < kRecentScriptLimit) {
+        std::string utf8(line);
+        while (!utf8.empty() && (utf8.back() == '\n' || utf8.back() == '\r'))
+            utf8.pop_back();
+        if (utf8.empty())
+            continue;
+        const int size = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+        if (size <= 1)
+            continue;
+        std::wstring wide(static_cast<std::size_t>(size - 1), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, wide.data(), size);
+        g_recentScripts.push_back(wide);
+    }
+    std::fclose(stream);
+}
+
+void SaveRecentScripts(MMDApp& app) {
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"recent_scripts.txt").c_str(), L"wb") != 0 || !stream)
+        return;
+    for (const auto& path : g_recentScripts) {
+        const int size =
+            WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, nullptr, 0, nullptr, nullptr);
+        if (size <= 1)
+            continue;
+        std::string utf8(static_cast<std::size_t>(size - 1), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, utf8.data(), size, nullptr, nullptr);
+        std::fwrite(utf8.data(), 1, utf8.size(), stream);
+        std::fputc('\n', stream);
+    }
+    std::fclose(stream);
+}
+
+std::wstring MenuLabel(const std::wstring& path) {
+    const std::size_t slash = path.find_last_of(L"\\/");
+    std::wstring label = slash == std::wstring::npos ? path : path.substr(slash + 1);
+    for (std::size_t pos = 0; (pos = label.find(L'&', pos)) != std::wstring::npos; pos += 2)
+        label.insert(pos, 1, L'&');
+    return label;
+}
+
+void RefreshScriptMenu(MMDApp& app) {
+    if (!g_scriptMenu)
+        return;
+    LoadRecentScripts(app);
+    while (GetMenuItemCount(g_scriptMenu) > 0)
+        RemoveMenu(g_scriptMenu, 0, MF_BYPOSITION);
+    AppendMenuW(g_scriptMenu, MF_STRING, MDS_CMD_SCRIPT_LOAD,
+                app.EnglishUI() ? L"Load script..." : L"スクリプト読み込み...");
+    AppendMenuW(g_scriptMenu, MF_SEPARATOR, 0, nullptr);
+    if (g_recentScripts.empty()) {
+        AppendMenuW(g_scriptMenu, MF_STRING | MF_GRAYED, 0,
+                    app.EnglishUI() ? L"(no recent scripts)" : L"(最近使ったスクリプトなし)");
+    } else {
+        for (std::size_t i = 0; i < g_recentScripts.size(); ++i) {
+            const bool exists =
+                GetFileAttributesW(g_recentScripts[i].c_str()) != INVALID_FILE_ATTRIBUTES;
+            AppendMenuW(g_scriptMenu, MF_STRING | (exists ? 0 : MF_GRAYED),
+                        MDS_CMD_RECENT_SCRIPT_FIRST + static_cast<UINT>(i),
+                        MenuLabel(g_recentScripts[i]).c_str());
+        }
+    }
+}
+
+void RunScriptPath(MMDApp& app, const std::wstring& path) {
+    LoadRecentScripts(app);
+    g_recentScripts.erase(
+        std::remove_if(g_recentScripts.begin(), g_recentScripts.end(),
+                       [&](const std::wstring& item) {
+                           return _wcsicmp(item.c_str(), path.c_str()) == 0;
+                       }),
+        g_recentScripts.end());
+    g_recentScripts.insert(g_recentScripts.begin(), path);
+    if (g_recentScripts.size() > kRecentScriptLimit)
+        g_recentScripts.resize(kRecentScriptLimit);
+    SaveRecentScripts(app);
+    RefreshScriptMenu(app);
+    RunLuaScript(&app, path.c_str());
+}
+
+// ---- deep menu copy for オプション > 旧メニュー ----
+HMENU CopyMenuTree(HMENU source) {
+    HMENU copy = CreatePopupMenu();
+    const int count = GetMenuItemCount(source);
+    for (int i = 0; i < count; ++i) {
+        MENUITEMINFOW info{};
+        info.cbSize = sizeof(info);
+        info.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_SUBMENU;
+        if (!GetMenuItemInfoW(source, static_cast<UINT>(i), TRUE, &info))
+            continue;
+        wchar_t text[256] = {};
+        MENUITEMINFOW textInfo{};
+        textInfo.cbSize = sizeof(textInfo);
+        textInfo.fMask = MIIM_STRING;
+        textInfo.dwTypeData = text;
+        textInfo.cch = static_cast<UINT>(_countof(text));
+        GetMenuItemInfoW(source, static_cast<UINT>(i), TRUE, &textInfo);
+
+        MENUITEMINFOW item{};
+        item.cbSize = sizeof(item);
+        item.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_STRING;
+        item.fType = info.fType;
+        item.fState = info.fState;
+        item.wID = info.wID;
+        item.dwTypeData = text;
+        if (info.hSubMenu) {
+            item.fMask |= MIIM_SUBMENU;
+            item.hSubMenu = CopyMenuTree(info.hSubMenu);
+        }
+        InsertMenuItemW(copy, static_cast<UINT>(i), TRUE, &item);
+    }
+    return copy;
+}
+
+// CheckMenuItem(MF_BYCOMMAND) only updates the first match (the original),
+// so mirror check/gray states into the copies whenever a popup opens.
+void SyncMenuTree(HMENU original, HMENU copy) {
+    const int count = GetMenuItemCount(original);
+    if (count != GetMenuItemCount(copy))
+        return;
+    for (int i = 0; i < count; ++i) {
+        MENUITEMINFOW origInfo{};
+        origInfo.cbSize = sizeof(origInfo);
+        origInfo.fMask = MIIM_STATE | MIIM_SUBMENU;
+        if (!GetMenuItemInfoW(original, static_cast<UINT>(i), TRUE, &origInfo))
+            continue;
+        MENUITEMINFOW copyInfo{};
+        copyInfo.cbSize = sizeof(copyInfo);
+        copyInfo.fMask = MIIM_STATE;
+        copyInfo.fState = origInfo.fState;
+        SetMenuItemInfoW(copy, static_cast<UINT>(i), TRUE, &copyInfo);
+        if (origInfo.hSubMenu) {
+            MENUITEMINFOW copySub{};
+            copySub.cbSize = sizeof(copySub);
+            copySub.fMask = MIIM_SUBMENU;
+            if (GetMenuItemInfoW(copy, static_cast<UINT>(i), TRUE, &copySub) && copySub.hSubMenu)
+                SyncMenuTree(origInfo.hSubMenu, copySub.hSubMenu);
+        }
+    }
+}
+
+// ---- dark buttons (subclass painter; styles/behaviour unchanged) ----
+LRESULT CALLBACK DarkButtonProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+                                UINT_PTR, DWORD_PTR) {
+    if (msg != WM_PAINT && msg != WM_ERASEBKGND)
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+    if (msg == WM_ERASEBKGND)
+        return 1;
+
+    PAINTSTRUCT paint{};
+    HDC dc = BeginPaint(hwnd, &paint);
+    RECT rect{};
+    GetClientRect(hwnd, &rect);
+    const LONG style = GetWindowLongW(hwnd, GWL_STYLE);
+    const LONG type = style & BS_TYPEMASK;
+    const bool pushLike = (style & BS_PUSHLIKE) != 0;
+    const bool enabled = IsWindowEnabled(hwnd) != FALSE;
+    const LRESULT state = SendMessageW(hwnd, BM_GETSTATE, 0, 0);
+    const bool pressed = (state & BST_PUSHED) != 0;
+    const bool checked = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    const bool focused = GetFocus() == hwnd;
+
+    wchar_t text[128] = {};
+    GetWindowTextW(hwnd, text, static_cast<int>(_countof(text)));
+    HFONT font = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
+    HGDIOBJ oldFont = font ? SelectObject(dc, font) : nullptr;
+    SetBkMode(dc, TRANSPARENT);
+
+    if (pushLike || type == BS_PUSHBUTTON || type == BS_DEFPUSHBUTTON) {
+        COLORREF face = RGB(0x3A, 0x3A, 0x3E);
+        COLORREF border = RGB(0x5A, 0x5A, 0x60);
+        COLORREF label = enabled ? RGB(0xE8, 0xE8, 0xEA) : RGB(0x77, 0x77, 0x7C);
+        if (checked) { // 影 / 物理 toggles: teal accent
+            face = RGB(0x13, 0x4E, 0x4A);
+            border = RGB(0x2D, 0xD4, 0xBF);
+            label = RGB(0xFF, 0xFF, 0xFF);
+        } else if (pressed) {
+            face = RGB(0x2B, 0x2B, 0x2E);
+        }
+        if (focused && !checked)
+            border = RGB(0x14, 0xB8, 0xA6);
+        HBRUSH brush = CreateSolidBrush(face);
+        FillRect(dc, &rect, brush);
+        DeleteObject(brush);
+        HPEN pen = CreatePen(PS_SOLID, 1, border);
+        HGDIOBJ oldPen = SelectObject(dc, pen);
+        HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Rectangle(dc, rect.left, rect.top, rect.right, rect.bottom);
+        SelectObject(dc, oldBrush);
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+        SetTextColor(dc, label);
+        RECT textRect = rect;
+        if (pressed)
+            OffsetRect(&textRect, 1, 1);
+        DrawTextW(dc, text, -1, &textRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    } else if (type == BS_CHECKBOX || type == BS_AUTOCHECKBOX || type == BS_RADIOBUTTON ||
+               type == BS_AUTORADIOBUTTON) {
+        HBRUSH bg = CreateSolidBrush(RGB(0x2B, 0x2B, 0x2E));
+        FillRect(dc, &rect, bg);
+        DeleteObject(bg);
+        const int box = 13;
+        const int top = rect.top + ((rect.bottom - rect.top) - box) / 2;
+        RECT boxRect{rect.left + 1, top, rect.left + 1 + box, top + box};
+        HBRUSH boxBrush = CreateSolidBrush(checked ? RGB(0x14, 0xB8, 0xA6) : RGB(0x3A, 0x3A, 0x3E));
+        FillRect(dc, &boxRect, boxBrush);
+        DeleteObject(boxBrush);
+        HPEN pen = CreatePen(PS_SOLID, 1, RGB(0x5A, 0x5A, 0x60));
+        HGDIOBJ oldPen = SelectObject(dc, pen);
+        HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Rectangle(dc, boxRect.left, boxRect.top, boxRect.right, boxRect.bottom);
+        SelectObject(dc, oldBrush);
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+        if (checked) {
+            SetTextColor(dc, RGB(0xFF, 0xFF, 0xFF));
+            DrawTextW(dc, L"✓", -1, &boxRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        SetTextColor(dc, enabled ? RGB(0xE8, 0xE8, 0xEA) : RGB(0x77, 0x77, 0x7C));
+        RECT textRect{rect.left + box + 5, rect.top, rect.right, rect.bottom};
+        DrawTextW(dc, text, -1, &textRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    } else {
+        if (oldFont)
+            SelectObject(dc, oldFont);
+        EndPaint(hwnd, &paint);
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+    if (oldFont)
+        SelectObject(dc, oldFont);
+    EndPaint(hwnd, &paint);
+    return 0;
+}
+
+BOOL CALLBACK DarkenChild(HWND child, LPARAM) {
+    wchar_t className[32] = {};
+    GetClassNameW(child, className, static_cast<int>(_countof(className)));
+    if (_wcsicmp(className, L"BUTTON") == 0) {
+        const LONG type = GetWindowLongW(child, GWL_STYLE) & BS_TYPEMASK;
+        if (type != BS_GROUPBOX)
+            SetWindowSubclass(child, DarkButtonProc, 0xDA12, 0);
+    }
+    EnumChildWindows(child, DarkenChild, 0);
+    return TRUE;
+}
+
+} // namespace
+
+std::uint32_t ViewportClearColor(MMDApp* app) {
+    const int mode = LoadBgMode(*app);
+    const int blackFlag = app->state.blackBackgroundEnabled != 0 ? 1 : 0;
+    if (g_lastBlackFlag < 0)
+        g_lastBlackFlag = blackFlag;
+    if (blackFlag != g_lastBlackFlag) {
+        // Old menu / D key / PMM load flipped the standard flag: follow it.
+        g_lastBlackFlag = blackFlag;
+        g_bgMode = blackFlag ? kBgBlack : kBgWhite;
+        SaveBgMode(*app);
+        SyncCustomMenuChecks(app);
+        return blackFlag ? 0xFF000000u : 0xFFFFFFFFu;
+    }
+    switch (mode) {
+    case kBgGray:
+        return 0xFF808080u;
+    case kBgDarkGray:
+        return 0xFF404040u;
+    case kBgBlack:
+        return 0xFF000000u;
+    default:
+        return 0xFFFFFFFFu;
+    }
+}
+
+void SyncCustomMenuChecks(MMDApp* app) {
+    if (g_oldMenuCopy) {
+        const int count = GetMenuItemCount(g_oldMenuCopy);
+        for (int i = 0; i < count && i < static_cast<int>(g_originalSubmenus.size()); ++i) {
+            MENUITEMINFOW copyInfo{};
+            copyInfo.cbSize = sizeof(copyInfo);
+            copyInfo.fMask = MIIM_SUBMENU;
+            if (GetMenuItemInfoW(g_oldMenuCopy, static_cast<UINT>(i), TRUE, &copyInfo) &&
+                copyInfo.hSubMenu && g_originalSubmenus[static_cast<std::size_t>(i)])
+                SyncMenuTree(g_originalSubmenus[static_cast<std::size_t>(i)], copyInfo.hSubMenu);
+        }
+    }
+    if (g_optionsMenu) {
+        const int mode = LoadBgMode(*app);
+        CheckMenuRadioItem(g_optionsMenu, MDS_CMD_BG_WHITE, MDS_CMD_BG_BLACK,
+                           MDS_CMD_BG_WHITE + static_cast<UINT>(mode), MF_BYCOMMAND);
+    }
+}
+
+void SetupCustomMenus(MMDApp* app) {
+    HWND window = app->MainWindow();
+    HMENU menu = GetMenu(window);
+    if (!menu)
+        return;
+    const bool english = app->EnglishUI() != 0;
+
+    // Snapshot the pre-existing top-level menus before appending ours.
+    g_oldMenuCopy = CreatePopupMenu();
+    const int topCount = GetMenuItemCount(menu);
+    for (int i = 0; i < topCount; ++i) {
+        HMENU submenu = GetSubMenu(menu, i);
+        wchar_t text[128] = {};
+        GetMenuStringW(menu, static_cast<UINT>(i), text, static_cast<int>(_countof(text)),
+                       MF_BYPOSITION);
+        g_originalSubmenus.push_back(submenu);
+        if (submenu) {
+            AppendMenuW(g_oldMenuCopy, MF_POPUP,
+                        reinterpret_cast<UINT_PTR>(CopyMenuTree(submenu)), text);
+        } else {
+            MENUITEMINFOW info{};
+            info.cbSize = sizeof(info);
+            info.fMask = MIIM_ID | MIIM_STATE;
+            GetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &info);
+            AppendMenuW(g_oldMenuCopy, MF_STRING | (info.fState & MF_GRAYED), info.wID, text);
+        }
+    }
+
+    g_scriptMenu = CreatePopupMenu();
+    g_optionsMenu = CreatePopupMenu();
+
+    HMENU bgMenu = CreatePopupMenu();
+    AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_WHITE, english ? L"White" : L"白");
+    AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_GRAY, english ? L"Gray" : L"グレー");
+    AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_DARK_GRAY, english ? L"Dark gray" : L"ダークグレー");
+    AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_BLACK, english ? L"Black" : L"黒");
+    AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(bgMenu),
+                english ? L"Viewport background" : L"ビュー背景色");
+    AppendMenuW(g_optionsMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_oldMenuCopy),
+                english ? L"Legacy menu" : L"旧メニュー");
+
+    AppendMenuW(menu, MF_STRING, MDS_CMD_EXPORT_ALEMBIC,
+                english ? L"Export Alembic" : L"Alembic書き出し");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_scriptMenu),
+                english ? L"Script" : L"スクリプト");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_optionsMenu),
+                english ? L"Options" : L"オプション");
+
+    RefreshScriptMenu(*app);
+    SyncCustomMenuChecks(app);
+    DrawMenuBar(window);
+
+    EnumChildWindows(window, DarkenChild, 0);
+    InvalidateRect(window, nullptr, TRUE);
+}
+
+bool HandleCustomMenuCommand(MMDApp* app, int id) {
+    if (id >= MDS_CMD_BG_WHITE && id <= MDS_CMD_BG_BLACK) {
+        SetBgMode(*app, id - MDS_CMD_BG_WHITE);
+        return true;
+    }
+    if (id == MDS_CMD_SCRIPT_LOAD) {
+        wchar_t path[MAX_PATH] = {};
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = app->MainWindow();
+        dialog.lpstrFilter = L"Lua script (*.lua)\0*.lua\0All files (*.*)\0*.*\0";
+        dialog.lpstrFile = path;
+        dialog.nMaxFile = MAX_PATH;
+        dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+        if (GetOpenFileNameW(&dialog))
+            RunScriptPath(*app, path);
+        return true;
+    }
+    if (id >= MDS_CMD_RECENT_SCRIPT_FIRST && id <= MDS_CMD_RECENT_SCRIPT_LAST) {
+        LoadRecentScripts(*app);
+        const std::size_t index = static_cast<std::size_t>(id - MDS_CMD_RECENT_SCRIPT_FIRST);
+        if (index >= g_recentScripts.size())
+            return true;
+        const std::wstring path = g_recentScripts[index];
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            g_recentScripts.erase(g_recentScripts.begin() + static_cast<std::ptrdiff_t>(index));
+            SaveRecentScripts(*app);
+            RefreshScriptMenu(*app);
+            MessageBoxW(app->MainWindow(),
+                        app->EnglishUI() ? L"The file no longer exists."
+                                         : L"ファイルが見つかりません。",
+                        app->EnglishUI() ? L"Script" : L"スクリプト", MB_OK | MB_TOPMOST);
+            return true;
+        }
+        RunScriptPath(*app, path);
+        return true;
+    }
+    return false;
+}
+
+} // namespace mikudancestudio

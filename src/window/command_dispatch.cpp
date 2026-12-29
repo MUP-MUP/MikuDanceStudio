@@ -22,7 +22,9 @@ namespace {
 
 bool DispatchCommand(MMDApp& app, std::uint16_t id) {
     const HWND window = app.MainWindow();
-    if (id >= MDS_CMD_EXIT && id <= MDS_CMD_RECENT_PROJECT_LAST)
+    if (HandleCustomMenuCommand(&app, id))
+        return true;
+    if (id >= MDS_CMD_EXIT && id <= MDS_CMD_CUSTOM_LAST)
         return HandleFrameMenu(app, id) || CmdFileMenu(&app, window, id) ||
                CmdViewMenu(&app, window, id);
 

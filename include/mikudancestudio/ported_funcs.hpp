@@ -158,6 +158,12 @@ const float* SkinnedModelPositions(const mdl::ModelRecord* model, std::uint32_t&
 bool SkinnedModelVertexData(const mdl::ModelRecord* model, const float*& positions,
                             const float*& normals, const float*& uvs, std::uint32_t& count);
 void ExportAlembic(MMDApp* app);
+// Custom menus (Alembic / Script / Options), dark buttons, viewport bg.
+void SetupCustomMenus(MMDApp* app);
+bool HandleCustomMenuCommand(MMDApp* app, int id);
+void SyncCustomMenuChecks(MMDApp* app);
+std::uint32_t ViewportClearColor(MMDApp* app);
+void RunLuaScript(MMDApp* app, const wchar_t* path);
 // PMX material name retained in a side table at load (records are ABI-fixed).
 bool ModelMaterialName(const mdl::ModelRecord* model, std::uint32_t index, wchar_t* out,
                        std::size_t capacity);

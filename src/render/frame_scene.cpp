@@ -190,9 +190,7 @@ bool BeginFrameScene(MMDApp* app, D3DRenderer* renderer) {
     DWORD clearFlags = D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER;
     if (renderer->stencilAvailable != 0)
         clearFlags |= D3DCLEAR_STENCIL;
-    const D3DCOLOR clearColor = app->state.blackBackgroundEnabled != 0
-                                    ? D3DCOLOR_ARGB(0, 0, 0, 0)
-                                    : D3DCOLOR_ARGB(0, 255, 255, 255);
+    const D3DCOLOR clearColor = ViewportClearColor(app);
     mme::ClearScene(app, device, clearFlags, clearColor, 1.0f, 0);
 
     app->state.renderPassCount = 1;

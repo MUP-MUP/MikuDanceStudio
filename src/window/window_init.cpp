@@ -179,9 +179,17 @@ WindowStartup InitMainWindowAndD3D(MMDApp* app, HINSTANCE hInstance, int nShowCm
     int X = 0, Y = 0, nWidth = 0, nHeight = 0;
     int tmp = 0;
     if (fopen_s(&stream, "Data\\mmconfig.ini", "rt") != 0) { // 0x47B642
-        // no config: full-screen defaults
-        nWidth = screenW;
-        nHeight = screenH - 30;
+        // no config: default 2500x1600, clamped to the work area, centered
+        RECT work{};
+        SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
+        const int workW = work.right - work.left;
+        const int workH = work.bottom - work.top;
+        nWidth = workW > 0 && workW < 2500 ? workW : 2500;
+        nHeight = workH > 0 && workH < 1600 ? workH : 1600;
+        X = work.left + (workW - nWidth) / 2;
+        Y = work.top + (workH - nHeight) / 2;
+        if (X < work.left) X = work.left;
+        if (Y < work.top) Y = work.top;
         s.Renderer()->screenWidth = screenW;
         s.Renderer()->screenHeight = screenH;
         s.RenderWidth() = 640;
@@ -254,9 +262,9 @@ WindowStartup InitMainWindowAndD3D(MMDApp* app, HINSTANCE hInstance, int nShowCm
     }
 
     if (!nWidth)
-        nWidth = screenW; // 0x47BB27
+        nWidth = screenW < 2500 ? screenW : 2500;
     if (!nHeight)
-        nHeight = screenH - 30;
+        nHeight = screenH - 30 < 1600 ? screenH - 30 : 1600;
     if (s.RenderWidth() == 0)
         s.RenderWidth() = 640;
     if (s.RenderHeight() == 0)
@@ -329,14 +337,8 @@ WindowStartup InitMainWindowAndD3D(MMDApp* app, HINSTANCE hInstance, int nShowCm
     SetWindowPlacement(static_cast<HWND>(s.Hwnd()), &wndpl);
     UpdateWindow(static_cast<HWND>(s.Hwnd()));
 
-    if (HMENU menu = GetMenu(static_cast<HWND>(s.Hwnd()))) {
-        if (HMENU fileMenu = GetSubMenu(menu, 0)) {
-            AppendMenuW(fileMenu, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(fileMenu, MF_STRING, MDS_CMD_EXPORT_ALEMBIC,
-                        s.EnglishUI() ? L"Export Alembic (.abc)" : L"Alembic\u66f8\u304d\u51fa\u3057 (.abc)");
-        }
-    }
     files::RefreshRecentMenu(*app);
+    SetupCustomMenus(app);
     if (checkMenu119) { // 0x47BFF5
         HMENU menu = GetMenu(static_cast<HWND>(s.Hwnd()));
         CheckMenuItem(menu, MDS_CMD_TOGGLE_ALWAYS_ON_TOP, MF_CHECKED);
