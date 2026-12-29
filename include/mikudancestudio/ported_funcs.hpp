@@ -164,6 +164,12 @@ bool HandleCustomMenuCommand(MMDApp* app, int id);
 void SyncCustomMenuChecks(MMDApp* app);
 // Camera PiP (表示 > カメラ小窓): toggle state lives in custom_menus.cpp.
 bool CameraPipEnabled();
+// PiP placement: 0=右下 1=左下 2=右上 3=左上 4=右黒帯 5=左黒帯; size % of viewport width.
+int CameraPipPosition();
+int CameraPipSizePercent();
+// Preview-only bone-animation freeze (ボーン無効 button). Not saved to PMM.
+bool BoneAnimationDisabled();
+void ResetBoneAnimationDisabled(MMDApp* app);
 // Apply the camera track at the current frame (fractional while playing)
 // without touching panel UI. Caller snapshots/restores the camera fields.
 void SampleCameraTrackAtCurrentFrame(MMDApp* app);

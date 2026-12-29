@@ -272,20 +272,58 @@ void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
         return;
     // Same aspect as the main viewport (= render aspect), so the existing
     // projection aspect stays correct for the PiP.
-    DWORD pipWidth = mainViewport.Width / 4;
+    DWORD pipWidth = mainViewport.Width * static_cast<DWORD>(CameraPipSizePercent()) / 100;
     if (pipWidth < 160)
         pipWidth = 160;
-    if (pipWidth > 480)
-        pipWidth = 480;
+    if (pipWidth > 960)
+        pipWidth = 960;
     const DWORD pipHeight = pipWidth * mainViewport.Height / mainViewport.Width;
     constexpr DWORD kMargin = 12;
     constexpr DWORD kBorder = 2;
-    if (pipWidth + kMargin + kBorder * 2 >= mainViewport.Width ||
-        pipHeight + kMargin + kBorder * 2 >= mainViewport.Height)
+    if (pipHeight + kMargin + kBorder * 2 >= mainViewport.Height)
         return;
+    // Placement (オプション > カメラ小窓). Black-bar positions use the
+    // letterbox area beside the aspect-fitted viewport; when the bar is
+    // too narrow the PiP clamps inside the viewport edge instead.
+    RECT client{};
+    GetClientRect(app->MainWindow(), &client);
+    const int viewLeft = static_cast<int>(mainViewport.X);
+    const int viewTop = static_cast<int>(mainViewport.Y);
+    const int viewRight = viewLeft + static_cast<int>(mainViewport.Width);
+    const int viewBottom = viewTop + static_cast<int>(mainViewport.Height);
+    int pipX = viewRight - static_cast<int>(kMargin) - static_cast<int>(pipWidth);
+    int pipY = viewBottom - static_cast<int>(kMargin) - static_cast<int>(pipHeight);
+    switch (CameraPipPosition()) {
+    case 1: // 左下
+        pipX = viewLeft + static_cast<int>(kMargin);
+        break;
+    case 2: // 右上
+        pipY = viewTop + static_cast<int>(kMargin);
+        break;
+    case 3: // 左上
+        pipX = viewLeft + static_cast<int>(kMargin);
+        pipY = viewTop + static_cast<int>(kMargin);
+        break;
+    case 4: // 右黒帯: centre in the right letterbox bar if it fits
+        if (client.right - viewRight >= static_cast<int>(pipWidth) + 8)
+            pipX = viewRight + (client.right - viewRight - static_cast<int>(pipWidth)) / 2;
+        break;
+    case 5: // 左黒帯
+        if (viewLeft - client.left >= static_cast<int>(pipWidth) + 8)
+            pipX = client.left + (viewLeft - client.left - static_cast<int>(pipWidth)) / 2;
+        else
+            pipX = viewLeft + static_cast<int>(kMargin);
+        break;
+    default: // 右下
+        break;
+    }
+    if (pipX < static_cast<int>(kBorder))
+        pipX = static_cast<int>(kBorder);
+    if (pipY < viewTop + static_cast<int>(kBorder))
+        pipY = viewTop + static_cast<int>(kBorder);
     D3DVIEWPORT9 pipViewport{};
-    pipViewport.X = mainViewport.X + mainViewport.Width - kMargin - pipWidth;
-    pipViewport.Y = mainViewport.Y + mainViewport.Height - kMargin - pipHeight;
+    pipViewport.X = static_cast<DWORD>(pipX);
+    pipViewport.Y = static_cast<DWORD>(pipY);
     pipViewport.Width = pipWidth;
     pipViewport.Height = pipHeight;
     pipViewport.MinZ = 0.0f;

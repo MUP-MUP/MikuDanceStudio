@@ -21,6 +21,7 @@
 #include "file_dialog.hpp"
 #include "mikudancestudio/menu_commands.h"
 #include "mikudancestudio/mmd_app.hpp"
+#include "mikudancestudio/panel_controls.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
 
 namespace mikudancestudio {
@@ -30,6 +31,10 @@ HMENU g_scriptMenu = nullptr;
 HMENU g_optionsMenu = nullptr;
 HMENU g_viewMenu = nullptr; // 表示 (rebuilt below; hosts カメラ小窓)
 bool g_cameraPipEnabled = false; // in-memory only (prototype)
+int g_pipPosition = 0; // 0=右下 1=左下 2=右上 3=左上 4=右黒帯 5=左黒帯
+int g_pipSizePercent = 25;
+bool g_pipLoaded = false;
+bool g_boneAnimationDisabled = false;
 HMENU g_oldMenuCopy = nullptr; // オプション > 旧メニュー (copies live under it)
 std::vector<HMENU> g_originalSubmenus; // parallel to copies under g_oldMenuCopy
 std::vector<std::wstring> g_recentScripts;
@@ -63,6 +68,31 @@ void SaveBgMode(MMDApp& app) {
     FILE* stream = nullptr;
     if (_wfopen_s(&stream, DataPath(app, L"viewport_bg.txt").c_str(), L"wt") == 0 && stream) {
         fprintf(stream, "%d\n", g_bgMode);
+        fclose(stream);
+    }
+}
+
+void LoadPipSettings(MMDApp& app) {
+    if (g_pipLoaded)
+        return;
+    g_pipLoaded = true;
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"pip.txt").c_str(), L"rt") == 0 && stream) {
+        int pos = 0, size = 25;
+        if (fscanf_s(stream, "%d %d", &pos, &size) == 2) {
+            if (pos >= 0 && pos <= 5)
+                g_pipPosition = pos;
+            if (size == 20 || size == 25 || size == 30 || size == 40)
+                g_pipSizePercent = size;
+        }
+        fclose(stream);
+    }
+}
+
+void SavePipSettings(MMDApp& app) {
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"pip.txt").c_str(), L"wt") == 0 && stream) {
+        fprintf(stream, "%d %d\n", g_pipPosition, g_pipSizePercent);
         fclose(stream);
     }
 }
@@ -557,6 +587,16 @@ void SyncCustomMenuChecks(MMDApp* app) {
                                                 : MDS_CMD_AUTOSAVE_5MIN;
         CheckMenuRadioItem(g_optionsMenu, MDS_CMD_AUTOSAVE_OFF, MDS_CMD_AUTOSAVE_30MIN,
                            autosaveId, MF_BYCOMMAND);
+        LoadPipSettings(*app);
+        CheckMenuRadioItem(g_optionsMenu, MDS_CMD_PIP_POS_BOTTOM_RIGHT,
+                           MDS_CMD_PIP_POS_LEFT_BAR,
+                           MDS_CMD_PIP_POS_BOTTOM_RIGHT + static_cast<UINT>(g_pipPosition),
+                           MF_BYCOMMAND);
+        const UINT pipSizeId = g_pipSizePercent <= 20   ? MDS_CMD_PIP_SIZE_SMALL
+                               : g_pipSizePercent >= 40 ? MDS_CMD_PIP_SIZE_LARGE
+                                                        : MDS_CMD_PIP_SIZE_MEDIUM;
+        CheckMenuRadioItem(g_optionsMenu, MDS_CMD_PIP_SIZE_SMALL, MDS_CMD_PIP_SIZE_LARGE,
+                           pipSizeId, MF_BYCOMMAND);
     }
 }
 
@@ -682,6 +722,25 @@ void SetupCustomMenus(MMDApp* app) {
     AppendMenuW(autosaveMenu, MF_STRING, MDS_CMD_AUTOSAVE_30MIN, english ? L"30 min" : L"30分");
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(autosaveMenu),
                 english ? L"Auto-backup interval" : L"自動バックアップ間隔");
+    LoadPipSettings(*app);
+    HMENU pipMenu = CreatePopupMenu();
+    HMENU pipPosMenu = CreatePopupMenu();
+    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_BOTTOM_RIGHT, english ? L"Bottom right" : L"右下");
+    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_BOTTOM_LEFT, english ? L"Bottom left" : L"左下");
+    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_TOP_RIGHT, english ? L"Top right" : L"右上");
+    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_TOP_LEFT, english ? L"Top left" : L"左上");
+    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_RIGHT_BAR, english ? L"Right black bar" : L"右黒帯");
+    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_LEFT_BAR, english ? L"Left black bar" : L"左黒帯");
+    AppendMenuW(pipMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(pipPosMenu),
+                english ? L"Position" : L"位置");
+    HMENU pipSizeMenu = CreatePopupMenu();
+    AppendMenuW(pipSizeMenu, MF_STRING, MDS_CMD_PIP_SIZE_SMALL, english ? L"Small (20%)" : L"小（20%）");
+    AppendMenuW(pipSizeMenu, MF_STRING, MDS_CMD_PIP_SIZE_MEDIUM, english ? L"Medium (25%)" : L"中（25%）");
+    AppendMenuW(pipSizeMenu, MF_STRING, MDS_CMD_PIP_SIZE_LARGE, english ? L"Large (40%)" : L"大（40%）");
+    AppendMenuW(pipMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(pipSizeMenu),
+                english ? L"Size" : L"サイズ");
+    AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(pipMenu),
+                english ? L"Camera PiP" : L"カメラ小窓");
     AppendMenuW(g_optionsMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_oldMenuCopy),
                 english ? L"Legacy menu" : L"旧メニュー");
@@ -711,6 +770,19 @@ void SetupCustomMenus(MMDApp* app) {
     SyncCustomMenuChecks(app);
     DrawMenuBar(window);
 
+    if (!GetDlgItem(window, panel::kBoneDisableButton)) {
+        HWND button = CreateWindowExW(
+            0, L"BUTTON", english ? L"Bones off" : L"ボーン無効",
+            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE,
+            0, 0, 56, 18, window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(panel::kBoneDisableButton)),
+            static_cast<HINSTANCE>(app->HInstance()), nullptr);
+        if (button) {
+            if (HWND ref = GetDlgItem(window, panel::kCopyFramesButton))
+                SendMessageW(button, WM_SETFONT,
+                             SendMessageW(ref, WM_GETFONT, 0, 0), TRUE);
+        }
+    }
     EnumChildWindows(window, DarkenChild, 0);
     InvalidateRect(window, nullptr, TRUE);
 }
@@ -719,7 +791,54 @@ bool CameraPipEnabled() {
     return g_cameraPipEnabled;
 }
 
+int CameraPipPosition() {
+    return g_pipPosition;
+}
+
+int CameraPipSizePercent() {
+    return g_pipSizePercent;
+}
+
+bool BoneAnimationDisabled() {
+    return g_boneAnimationDisabled;
+}
+
+void ResetBoneAnimationDisabled(MMDApp* app) {
+    g_boneAnimationDisabled = false;
+    if (HWND button = GetDlgItem(app->MainWindow(), panel::kBoneDisableButton))
+        SendMessageW(button, BM_SETCHECK, BST_UNCHECKED, 0);
+}
+
 bool HandleCustomMenuCommand(MMDApp* app, int id) {
+    if (id == panel::kBoneDisableButton) {
+        g_boneAnimationDisabled = !g_boneAnimationDisabled;
+        if (!g_boneAnimationDisabled) {
+            // Resync every model to the current frame after the freeze.
+            for (int slot = 0; slot < kModelSlotCount; ++slot)
+                if (auto* model = app->ModelSlot(slot))
+                    SeekModelFrame(*model, app->state.currentFrame,
+                                   app->PlaybackPhysicsMode());
+        }
+        InvalidateRect(app->MainWindow(), nullptr, FALSE);
+        return true;
+    }
+    if (id >= MDS_CMD_PIP_POS_BOTTOM_RIGHT && id <= MDS_CMD_PIP_POS_LEFT_BAR) {
+        LoadPipSettings(*app);
+        g_pipPosition = id - MDS_CMD_PIP_POS_BOTTOM_RIGHT;
+        SavePipSettings(*app);
+        SyncCustomMenuChecks(app);
+        InvalidateRect(app->MainWindow(), nullptr, FALSE);
+        return true;
+    }
+    if (id >= MDS_CMD_PIP_SIZE_SMALL && id <= MDS_CMD_PIP_SIZE_LARGE) {
+        LoadPipSettings(*app);
+        static constexpr int kPercents[] = {20, 25, 40};
+        g_pipSizePercent = kPercents[id - MDS_CMD_PIP_SIZE_SMALL];
+        SavePipSettings(*app);
+        SyncCustomMenuChecks(app);
+        InvalidateRect(app->MainWindow(), nullptr, FALSE);
+        return true;
+    }
     if (id == MDS_CMD_TOGGLE_CAMERA_PIP) {
         g_cameraPipEnabled = !g_cameraPipEnabled;
         SyncCustomMenuChecks(app);

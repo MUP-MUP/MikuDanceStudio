@@ -51,6 +51,7 @@ constexpr int kCurrentFrameEdit = 417; // 0x1A1 current-frame edit
 constexpr int kPreviousFrameButton = 418;
 constexpr int kNextFrameButton = 419;
 constexpr int kCopyFramesButton = 420;
+constexpr int kBoneDisableButton = 900; // custom: ボーン無効 toggle
 constexpr int kRangeStartEdit = 425;     // 0x1A9 range-select start edit (mirror of dialog 686)
 constexpr int kRangeStopEdit = 426;      // 0x1AA range-select stop edit (mirror of dialog 687)
 constexpr int kTimelineVScroll = 427;    // 0x1AB timeline vertical scrollbar
