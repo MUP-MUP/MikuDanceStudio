@@ -61,7 +61,7 @@ void LayoutTimelineControls(HWND hwnd, int side, int bottom) {
         panel::kPasteToTargetButton,        // 対象へペースト
         panel::kDeleteRedundantKeysButton,  // 不要キー削除
         panel::kExternalParentRecordButton, // 外部親1
-        panel::kBoneDisableButton,          // ボーン無効
+        panel::kFaceCheckButton,            // 表情確認
         // Row 2
         panel::kSelectTargetKeysButton,     // 対象全キー
         panel::kPhysicsReleaseButton,       // 物理解除

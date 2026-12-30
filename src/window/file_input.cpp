@@ -81,7 +81,7 @@ void Load(MMDApp& app, Type type, const wchar_t* path, Source source,
     case Type::Project:
         wcscpy_s(app.state.envFileName, path);
         LoadSceneFile(app);
-        SetBoneAnimationDisabled(false);
+        SetFaceCheck(false, -1, -1);
         AddRecentProject(app, path);
         return;
     case Type::Model:

@@ -217,12 +217,34 @@ void ApplyCameraProjection(MMDApp& app) {
 
 FrameTransforms SetupFrameWorldTransform(MMDApp* app) {
     const auto* parent = CameraParent(*app);
-    const auto focus = CameraFocus(*app, parent);
+    auto focus = CameraFocus(*app, parent);
     D3DXMATRIX translation;
-    D3DXMatrixTranslation(&translation, -focus.x, -focus.y, -focus.z);
     auto rotation = CameraRotation(*app);
     const auto attachment = CameraBasis(*app, parent);
     D3DXMatrixMultiply(&rotation, &attachment, &rotation);
+    // 表情確認: lock the edit camera in front of the head bone. Focus is
+    // the head position and the view rotation is the inverse (transpose)
+    // of the head world rotation, so the face stays front and centred at
+    // the fixed CameraDistance while playing/seeking. Camera mode (and
+    // the PiP, which renders as camera mode) is unaffected.
+    if (FaceCheckEnabled() && !app->CameraMode()) {
+        const int slot = FaceCheckModelSlot();
+        const int boneIndex = FaceCheckBone();
+        const auto* model =
+            (slot >= 0 && slot < kModelSlotCount) ? app->ModelSlot(slot) : nullptr;
+        if (model && model->boneTable && boneIndex >= 0 &&
+            static_cast<unsigned>(boneIndex) < model->boneCount) {
+            const auto& bone = model->boneTable[boneIndex];
+            focus = BonePoint(bone);
+            D3DXMatrixIdentity(&rotation);
+            for (int row = 0; row < 3; ++row)
+                for (int col = 0; col < 3; ++col)
+                    rotation.m[row][col] = bone.matInit[col * 4 + row];
+            app->ViewOffsetX() = 0.0f;
+            app->ViewOffsetY() = 0.0f;
+        }
+    }
+    D3DXMatrixTranslation(&translation, -focus.x, -focus.y, -focus.z);
     app->ViewRotationTransform() = rotation;
 
     auto* renderer = app->Renderer();

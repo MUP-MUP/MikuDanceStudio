@@ -132,8 +132,6 @@ void AdvanceModelKeyframes(mdl::ModelRecord* model, float cursor, int physicsMod
         model->morphs[i].value = value;
     }
 
-    if (BoneAnimationDisabled())
-        return; // frozen pose; morphs/display above still update
     for (std::uint32_t i = 0; i < model->boneCount; ++i) {
         if (!model->boneTrackActive[i])
             continue;

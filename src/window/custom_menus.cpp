@@ -164,105 +164,60 @@ void SaveSafeSettings(MMDApp& app) {
     }
 }
 
-// ---- bone-freeze options (Data\bone_freeze.txt: poseMode cameraAuto) ----
-bool g_freezeLoaded = false;
+void SyncCustomMenuChecks(MMDApp* app);
+
+// ---- 表情確認 (face check) ----
+// Toggle: snapshot the edit camera, lock onto the selected model's head
+// bone (front, fixed distance; follow happens in SetupFrameWorldTransform).
+// Toggle off restores the snapshot camera.
 struct CameraSnapshot {
     bool valid = false;
     float pitch = 0, yaw = 0, roll = 0, offsetX = 0, offsetY = 0, distance = -45;
 };
-CameraSnapshot g_freezeCamera;
+CameraSnapshot g_faceCamera;
 
-void LoadFreezeSettings(MMDApp& app) {
-    if (g_freezeLoaded)
-        return;
-    g_freezeLoaded = true;
-    FILE* stream = nullptr;
-    if (_wfopen_s(&stream, DataPath(app, L"bone_freeze.txt").c_str(), L"rt") == 0 && stream) {
-        int pose = 0, camera = 0;
-        if (fscanf_s(stream, "%d %d", &pose, &camera) == 2) {
-            SetBoneFreezePoseMode(pose);
-            SetBoneFreezeCameraAuto(camera != 0);
-        }
-        fclose(stream);
-    }
-}
-
-void SaveFreezeSettings(MMDApp& app) {
-    FILE* stream = nullptr;
-    if (_wfopen_s(&stream, DataPath(app, L"bone_freeze.txt").c_str(), L"wt") == 0 && stream) {
-        fprintf(stream, "%d %d\n", BoneFreezePoseMode(), BoneFreezeCameraAuto() ? 1 : 0);
-        fclose(stream);
-    }
-}
-
-void ApplyInitialPose(MMDApp& app) {
-    for (int slot = 0; slot < kModelSlotCount; ++slot) {
-        auto* model = app.ModelSlot(slot);
-        if (!model || !model->boneTable)
-            continue;
-        for (std::uint32_t i = 0; i < model->boneCount; ++i) {
-            auto& bone = model->boneTable[i];
-            bone.trans[0] = bone.trans[1] = bone.trans[2] = 0.0f;
-            bone.rotQuat[0] = bone.rotQuat[1] = bone.rotQuat[2] = 0.0f;
-            bone.rotQuat[3] = 1.0f;
-        }
-    }
-}
-
-// Move the edit camera in front of the selected model's face.
-void PlaceCameraAtFace(MMDApp& app) {
-    auto* model = app.SelectedModel();
-    if (!model || !model->boneTable || app.CameraMode())
-        return;
-    int head = -1;
-    for (std::uint32_t i = 0; i < model->boneCount && head < 0; ++i) {
-        const auto& bone = model->boneTable[i];
+int FindHeadBone(const mdl::ModelRecord& model) {
+    for (std::uint32_t i = 0; i < model.boneCount; ++i) {
+        const auto& bone = model.boneTable[i];
         if (!std::strcmp(bone.name, "\x93\xaa") || !std::strcmp(bone.nameEn, "head") ||
             !std::strcmp(bone.nameEn, "Head"))
-            head = static_cast<int>(i);
+            return static_cast<int>(i);
     }
-    if (head < 0) {
-        for (std::uint32_t i = 0; i < model->boneCount && head < 0; ++i)
-            if (!std::strcmp(model->boneTable[i].name, "\x8e\xf1"))
-                head = static_cast<int>(i);
-    }
-    if (head < 0)
-        head = model->centerBone;
-    if (head < 0 || static_cast<unsigned>(head) >= model->boneCount)
-        return;
-    float headPos[3];
-    BoneWorldPosition(headPos, model->boneTable[head]);
-    // Reference focus, mirroring render/camera.cpp ReferencePoint().
-    float focus[3] = {0, 0, 0};
-    if (app.CameraReferenceMode() == CameraAttachmentReference::ModelRoot &&
-        static_cast<unsigned>(model->centerBone) < model->boneCount) {
-        const auto& m = model->boneTable[model->centerBone].matInit;
-        focus[0] = m[12]; focus[1] = m[13]; focus[2] = m[14];
-    } else if (app.CameraReferenceMode() == CameraAttachmentReference::SelectedBone &&
-               model->selectedBone >= 0 &&
-               static_cast<unsigned>(model->selectedBone) < model->boneCount) {
-        BoneWorldPosition(focus, model->boneTable[model->selectedBone]);
-    }
-    g_freezeCamera = {true, app.CameraPitch(), app.CameraYaw(), app.CameraRoll(),
-                      app.ViewOffsetX(), app.ViewOffsetY(), app.CameraDistance()};
-    app.CameraPitch() = app.CameraYaw() = app.CameraRoll() = 0.0f;
-    app.ViewOffsetX() = headPos[0] - focus[0];
-    app.ViewOffsetY() = headPos[1] - focus[1];
-    app.CameraDistance() = (headPos[2] - focus[2]) - 12.0f;
-    PostViewRefresh(&app);
+    for (std::uint32_t i = 0; i < model.boneCount; ++i)
+        if (!std::strcmp(model.boneTable[i].name, "\x8e\xf1"))
+            return static_cast<int>(i);
+    return model.centerBone;
 }
 
-void RestoreFreezeCamera(MMDApp& app) {
-    if (!g_freezeCamera.valid)
-        return;
-    app.CameraPitch() = g_freezeCamera.pitch;
-    app.CameraYaw() = g_freezeCamera.yaw;
-    app.CameraRoll() = g_freezeCamera.roll;
-    app.ViewOffsetX() = g_freezeCamera.offsetX;
-    app.ViewOffsetY() = g_freezeCamera.offsetY;
-    app.CameraDistance() = g_freezeCamera.distance;
-    g_freezeCamera.valid = false;
+void ToggleFaceCheck(MMDApp& app) {
+    if (FaceCheckEnabled()) {
+        SetFaceCheck(false, -1, -1);
+        if (g_faceCamera.valid) {
+            app.CameraPitch() = g_faceCamera.pitch;
+            app.CameraYaw() = g_faceCamera.yaw;
+            app.CameraRoll() = g_faceCamera.roll;
+            app.ViewOffsetX() = g_faceCamera.offsetX;
+            app.ViewOffsetY() = g_faceCamera.offsetY;
+            app.CameraDistance() = g_faceCamera.distance;
+            g_faceCamera.valid = false;
+        }
+    } else {
+        auto* model = app.SelectedModel();
+        if (!model || !model->boneTable || app.CameraMode())
+            return;
+        const int head = FindHeadBone(*model);
+        if (head < 0 || static_cast<unsigned>(head) >= model->boneCount)
+            return;
+        g_faceCamera = {true, app.CameraPitch(), app.CameraYaw(), app.CameraRoll(),
+                        app.ViewOffsetX(), app.ViewOffsetY(), app.CameraDistance()};
+        app.CameraPitch() = app.CameraYaw() = app.CameraRoll() = 0.0f;
+        app.ViewOffsetX() = app.ViewOffsetY() = 0.0f;
+        app.CameraDistance() = -12.0f; // fixed face distance
+        SetFaceCheck(true, app.SelectedModelSlot(), head);
+    }
+    SyncCustomMenuChecks(&app);
     PostViewRefresh(&app);
+    InvalidateRect(app.MainWindow(), nullptr, FALSE);
 }
 
 void SetBgMode(MMDApp& app, int mode) {
@@ -1293,9 +1248,9 @@ void SyncCustomMenuChecks(MMDApp* app) {
             ApplyMenuStates(g_oldMenuCopy, states);
         }
     }
-    if (HWND button = GetDlgItem(app->MainWindow(), panel::kBoneDisableButton))
+    if (HWND button = GetDlgItem(app->MainWindow(), panel::kFaceCheckButton))
         SendMessageW(button, BM_SETCHECK,
-                     BoneAnimationDisabled() ? BST_CHECKED : BST_UNCHECKED, 0);
+                     FaceCheckEnabled() ? BST_CHECKED : BST_UNCHECKED, 0);
     if (HWND button = GetDlgItem(app->MainWindow(), panel::kCameraPipButton))
         SendMessageW(button, BM_SETCHECK,
                      g_cameraPipEnabled ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -1356,14 +1311,8 @@ void SyncCustomMenuChecks(MMDApp* app) {
                           MF_BYCOMMAND | (kCrosshairSizes[i] == g_crosshairPx ? MF_CHECKED
                                                                                : MF_UNCHECKED));
         }
-        LoadFreezeSettings(*app);
-        CheckMenuRadioItem(g_optionsMenu, MDS_CMD_FREEZE_POSE_CURRENT,
-                           MDS_CMD_FREEZE_POSE_INITIAL,
-                           MDS_CMD_FREEZE_POSE_CURRENT +
-                               static_cast<UINT>(BoneFreezePoseMode()),
-                           MF_BYCOMMAND);
-        CheckMenuItem(g_optionsMenu, MDS_CMD_FREEZE_CAMERA_AUTO,
-                      MF_BYCOMMAND | (BoneFreezeCameraAuto() ? MF_CHECKED : MF_UNCHECKED));
+        CheckMenuItem(g_optionsMenu, MDS_CMD_FACE_CHECK_TOGGLE,
+                      MF_BYCOMMAND | (FaceCheckEnabled() ? MF_CHECKED : MF_UNCHECKED));
     }
 }
 
@@ -1542,19 +1491,8 @@ void SetupCustomMenus(MMDApp* app) {
                 english ? L"Size" : L"サイズ");
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(pipMenu),
                 english ? L"Camera PiP" : L"カメラ小窓");
-    LoadFreezeSettings(*app);
-    HMENU freezeMenu = CreatePopupMenu();
-    HMENU freezePoseMenu = CreatePopupMenu();
-    AppendMenuW(freezePoseMenu, MF_STRING, MDS_CMD_FREEZE_POSE_CURRENT,
-                english ? L"Current frame pose" : L"現在フレームのポーズ");
-    AppendMenuW(freezePoseMenu, MF_STRING, MDS_CMD_FREEZE_POSE_INITIAL,
-                english ? L"Initial pose" : L"モデル初期ポーズ");
-    AppendMenuW(freezeMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(freezePoseMenu),
-                english ? L"Freeze pose" : L"停止ポーズ");
-    AppendMenuW(freezeMenu, MF_STRING, MDS_CMD_FREEZE_CAMERA_AUTO,
-                english ? L"Auto-place camera at face" : L"カメラを顔の正面へ自動配置");
-    AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(freezeMenu),
-                english ? L"Bone freeze" : L"ボーン無効");
+    AppendMenuW(g_optionsMenu, MF_STRING, MDS_CMD_FACE_CHECK_TOGGLE,
+                english ? L"Face check" : L"表情確認");
     HMENU morphMenu = CreatePopupMenu();
     AppendMenuW(morphMenu, MF_STRING, MDS_CMD_MORPH_WINDOW_TOGGLE,
                 english ? L"Show morph window" : L"モーフ窓を表示");
@@ -1619,12 +1557,12 @@ void SetupCustomMenus(MMDApp* app) {
     SyncCustomMenuChecks(app);
     DarkenMenus(app); // dark owner-draw bar + popups (also DrawMenuBar)
 
-    if (!GetDlgItem(window, panel::kBoneDisableButton)) {
+    if (!GetDlgItem(window, panel::kFaceCheckButton)) {
         HWND button = CreateWindowExW(
-            0, L"BUTTON", english ? L"Bones off" : L"ボーン無効",
+            0, L"BUTTON", english ? L"Face check" : L"表情確認",
             WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE,
             0, 0, 68, 18, window,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(panel::kBoneDisableButton)),
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(panel::kFaceCheckButton)),
             static_cast<HINSTANCE>(app->HInstance()), nullptr);
         if (button) {
             if (HWND ref = GetDlgItem(window, panel::kCopyFramesButton))
@@ -1718,7 +1656,7 @@ void SetupCustomMenus(MMDApp* app) {
     // so that layout ran before they existed. Lay out once now (same
     // bracket as WM_SIZE); otherwise they sit at the viewport's
     // top-left until the next resize or model load. Sync first so the
-    // ボーン無効 / カメラ小窓 toggle checks match their state.
+    // 表情確認 / カメラ小窓 toggle checks match their state.
     SyncCustomMenuChecks(app);
     app->WindowLayoutReady() = 0;
     HandleWindowSize(app);
@@ -2283,47 +2221,8 @@ bool HandleCustomMenuCommand(MMDApp* app, int id) {
         InvalidateRect(app->MainWindow(), nullptr, FALSE);
         return true;
     }
-    if (id == panel::kBoneDisableButton) {
-        LoadFreezeSettings(*app);
-        SetBoneAnimationDisabled(!BoneAnimationDisabled());
-        if (BoneAnimationDisabled()) {
-            if (BoneFreezePoseMode() == 1)
-                ApplyInitialPose(*app);
-            if (BoneFreezeCameraAuto())
-                PlaceCameraAtFace(*app);
-        } else {
-            RestoreFreezeCamera(*app);
-            // Resync every model to the current frame after the freeze.
-            for (int slot = 0; slot < kModelSlotCount; ++slot)
-                if (auto* model = app->ModelSlot(slot))
-                    SeekModelFrame(*model, app->state.currentFrame,
-                                   app->PlaybackPhysicsMode());
-        }
-        InvalidateRect(app->MainWindow(), nullptr, FALSE);
-        return true;
-    }
-    if (id == MDS_CMD_FREEZE_POSE_CURRENT || id == MDS_CMD_FREEZE_POSE_INITIAL) {
-        LoadFreezeSettings(*app);
-        SetBoneFreezePoseMode(id - MDS_CMD_FREEZE_POSE_CURRENT);
-        SaveFreezeSettings(*app);
-        if (BoneAnimationDisabled() && BoneFreezePoseMode() == 1)
-            ApplyInitialPose(*app);
-        SyncCustomMenuChecks(app);
-        InvalidateRect(app->MainWindow(), nullptr, FALSE);
-        return true;
-    }
-    if (id == MDS_CMD_FREEZE_CAMERA_AUTO) {
-        LoadFreezeSettings(*app);
-        SetBoneFreezeCameraAuto(!BoneFreezeCameraAuto());
-        SaveFreezeSettings(*app);
-        if (BoneAnimationDisabled()) {
-            if (BoneFreezeCameraAuto())
-                PlaceCameraAtFace(*app);
-            else
-                RestoreFreezeCamera(*app);
-        }
-        SyncCustomMenuChecks(app);
-        InvalidateRect(app->MainWindow(), nullptr, FALSE);
+    if (id == panel::kFaceCheckButton || id == MDS_CMD_FACE_CHECK_TOGGLE) {
+        ToggleFaceCheck(*app);
         return true;
     }
     if (id == panel::kDeleteRedundantKeysButton || id == panel::kThinKeysButton) {

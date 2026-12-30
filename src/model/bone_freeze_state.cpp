@@ -2,32 +2,20 @@
 
 namespace mikudancestudio {
 namespace {
-bool g_boneAnimationDisabled = false;
-int g_boneFreezePoseMode = 0; // 0 = current frame, 1 = initial pose
-bool g_boneFreezeCameraAuto = false;
+// 表情確認 (face check): edit camera locked in front of the head bone.
+// Preview-only, not saved to PMM. (File kept from the former bone-freeze
+// state so the CMake source list is unchanged.)
+bool g_faceCheckEnabled = false;
+int g_faceCheckSlot = -1;
+int g_faceCheckBone = -1;
 } // namespace
 
-bool BoneAnimationDisabled() {
-    return g_boneAnimationDisabled;
+bool FaceCheckEnabled() { return g_faceCheckEnabled; }
+void SetFaceCheck(bool enabled, int modelSlot, int boneIndex) {
+    g_faceCheckEnabled = enabled;
+    g_faceCheckSlot = enabled ? modelSlot : -1;
+    g_faceCheckBone = enabled ? boneIndex : -1;
 }
-
-void SetBoneAnimationDisabled(bool disabled) {
-    g_boneAnimationDisabled = disabled;
-}
-
-int BoneFreezePoseMode() {
-    return g_boneFreezePoseMode;
-}
-
-void SetBoneFreezePoseMode(int mode) {
-    g_boneFreezePoseMode = mode == 1 ? 1 : 0;
-}
-
-bool BoneFreezeCameraAuto() {
-    return g_boneFreezeCameraAuto;
-}
-
-void SetBoneFreezeCameraAuto(bool enabled) {
-    g_boneFreezeCameraAuto = enabled;
-}
+int FaceCheckModelSlot() { return g_faceCheckSlot; }
+int FaceCheckBone() { return g_faceCheckBone; }
 } // namespace mikudancestudio
