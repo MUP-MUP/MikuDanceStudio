@@ -333,7 +333,11 @@ std::wstring RowBindingText(const Row& row) {
 
 void RefreshRow(DialogState& state, int index) {
     const std::wstring text = RowBindingText(state.rows[static_cast<std::size_t>(index)]);
-    ListView_SetItemText(state.list, index, 1, const_cast<wchar_t*>(text.c_str()));
+    LVITEMW item{};
+    item.iSubItem = 1;
+    item.pszText = const_cast<wchar_t*>(text.c_str());
+    SendMessageW(state.list, LVM_SETITEMTEXTW, static_cast<WPARAM>(index),
+                 reinterpret_cast<LPARAM>(&item));
 }
 
 void RefreshAllRows(DialogState& state) {
@@ -470,16 +474,16 @@ LRESULT CALLBACK DialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         column.mask = LVCF_TEXT | LVCF_WIDTH;
         column.pszText = const_cast<wchar_t*>(L"コマンド");
         column.cx = 400;
-        ListView_InsertColumn(state->list, 0, &column);
+        SendMessageW(state->list, LVM_INSERTCOLUMNW, 0, reinterpret_cast<LPARAM>(&column));
         column.pszText = const_cast<wchar_t*>(L"ショートカット");
         column.cx = 140;
-        ListView_InsertColumn(state->list, 1, &column);
+        SendMessageW(state->list, LVM_INSERTCOLUMNW, 1, reinterpret_cast<LPARAM>(&column));
         for (int i = 0; i < static_cast<int>(state->rows.size()); ++i) {
             LVITEMW item{};
             item.mask = LVIF_TEXT;
             item.iItem = i;
             item.pszText = const_cast<wchar_t*>(state->rows[static_cast<std::size_t>(i)].label.c_str());
-            ListView_InsertItem(state->list, &item);
+            SendMessageW(state->list, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item));
         }
         RefreshAllRows(*state);
         g_listProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(
