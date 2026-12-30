@@ -31,6 +31,7 @@
 #include "../model/bone_position.hpp"
 #include "key_action_buttons.hpp"
 #include "morph_window.hpp"
+#include "shortcut_dialog.hpp"
 
 namespace mikudancestudio {
 namespace {
@@ -1467,6 +1468,8 @@ void SetupCustomMenus(MMDApp* app) {
                 english ? L"Floating window" : L"切り離し（フローティング）");
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(morphMenu),
                 english ? L"Morph window" : L"モーフ窓");
+    AppendMenuW(g_optionsMenu, MF_STRING, MDS_CMD_SHORTCUT_SETTINGS,
+                english ? L"Shortcut settings" : L"ショートカット設定");
     AppendMenuW(g_optionsMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_oldMenuCopy),
                 english ? L"Legacy menu" : L"旧メニュー");
@@ -1716,6 +1719,10 @@ void ReportDeletedKeys(MMDApp& app, int deleted, const wchar_t* title) {
 }
 
 bool HandleCustomMenuCommand(MMDApp* app, int id) {
+    if (id == MDS_CMD_SHORTCUT_SETTINGS) {
+        ShowShortcutSettingsDialog(app);
+        return true;
+    }
     if (HandleKeyActionButton(app, id))
         return true;
     if (id == panel::kMorphWindowButton || id == MDS_CMD_MORPH_WINDOW) {

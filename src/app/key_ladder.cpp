@@ -13,6 +13,7 @@
 #include "../window/menu_state.hpp"
 #include "../window/panel_input.hpp"
 #include "../window/window_commands.hpp"
+#include "../window/shortcut_dialog.hpp"
 #include "pump_input.hpp"
 
 namespace mikudancestudio {
@@ -24,7 +25,8 @@ void HandleBoneToolKey(MMDApp& app, ViewportEditMode mode) {
     const bool rotate = mode == ViewportEditMode::Rotate;
     if (app.CtrlModifierActive()) {
         const int button = rotate ? panel::kRedoButton : panel::kUndoButton;
-        editor::ApplyHistory(app, window, button, editor::HistorySource::Shortcut);
+        if (!ShortcutDefaultSuppressed(&app, button))
+            editor::ApplyHistory(app, window, button, editor::HistorySource::Shortcut);
         return;
     }
     CheckDlgButton(window, panel::kBoneSelectRadio, BST_UNCHECKED);
@@ -46,21 +48,30 @@ void ConsumeKeyboardInput(MMDApp* app, const KeyboardInputContext& input) {
     // Commands run synchronously. Keep the original focus snapshot, but read
     // playback and viewport state again after commands that can change them.
     const auto enabled = [&] { return input.AllowsShortcuts(*app); };
+    // User-assigned keys (Data\shortcuts.txt); commands whose binding
+    // changed are suppressed below so the old default stays inert.
+    DispatchCustomShortcuts(app, enabled());
+    const auto defaultActive = [&](int id) { return !ShortcutDefaultSuppressed(app, id); };
 
-    if (pressed(LetterKey::B) && enabled())
+    if (pressed(LetterKey::B) && enabled() && defaultActive(MDS_CMD_TOGGLE_BLACK_BACKGROUND))
         menu::ToggleFlag(main, MDS_CMD_TOGGLE_BLACK_BACKGROUND, state.blackBackgroundEnabled);
     if (pressed(LetterKey::V) && enabled()) {
         if (app->CtrlModifierActive() && !app->PlaybackActive()) {
-            command(panel::kPasteButton);
+            if (defaultActive(panel::kPasteButton))
+                command(panel::kPasteButton);
         } else if (app->ShiftModifierActive()) {
-            menu::ToggleFlag(main, MDS_CMD_TOGGLE_MODEL_NON_DISPLAY, state.modelNonDisplayMode);
-        } else {
+            if (defaultActive(MDS_CMD_TOGGLE_MODEL_NON_DISPLAY))
+                menu::ToggleFlag(main, MDS_CMD_TOGGLE_MODEL_NON_DISPLAY,
+                                 state.modelNonDisplayMode);
+        } else if (defaultActive(MDS_CMD_TOGGLE_MODEL_TRANSPARENCY)) {
             ToggleModelTransparency(*app);
         }
     }
     if (pressed(LetterKey::C) && enabled() && !app->PlaybackActive()) {
-        if (app->CtrlModifierActive())
-            command(panel::kCopyFramesButton);
+        if (app->CtrlModifierActive()) {
+            if (defaultActive(panel::kCopyFramesButton))
+                command(panel::kCopyFramesButton);
+        }
         else if (!app->CameraMode()) {
             panel::ClearOtherBoneTools(main, panel::kBoneSelectRadio);
             const bool enable = IsDlgButtonChecked(main, panel::kBoneSelectRadio) != BST_CHECKED;
@@ -72,15 +83,20 @@ void ConsumeKeyboardInput(MMDApp* app, const KeyboardInputContext& input) {
     PumpDeleteRebuild(app, input);
 
     if (input.AllowsMainWindowCommands(*app)) {
-        if (pressed(LetterKey::H) && !app->CameraMode() && !app->PlaybackActive())
+        if (pressed(LetterKey::H) && !app->CameraMode() && !app->PlaybackActive() &&
+            defaultActive(MDS_CMD_REGISTER_ALL_MORPH_FRAMES))
             command(MDS_CMD_REGISTER_ALL_MORPH_FRAMES);
-        if (pressed(LetterKey::I) && !app->PlaybackActive())
+        if (pressed(LetterKey::I) && !app->PlaybackActive() &&
+            defaultActive(MDS_CMD_INSERT_BONE_CAMERA_FRAME_LINE))
             InsertBoneCameraFrameLine(app);
-        if (pressed(LetterKey::K) && !app->PlaybackActive())
+        if (pressed(LetterKey::K) && !app->PlaybackActive() &&
+            defaultActive(MDS_CMD_DELETE_BONE_CAMERA_FRAME_LINE))
             DeleteBoneCameraFrameLine(app);
-        if (pressed(LetterKey::U) && !app->PlaybackActive())
+        if (pressed(LetterKey::U) && !app->PlaybackActive() &&
+            defaultActive(MDS_CMD_INSERT_MORPH_LIGHT_FRAME_LINE))
             InsertFacialLightFrameLine(app);
-        if (pressed(LetterKey::J) && !app->PlaybackActive())
+        if (pressed(LetterKey::J) && !app->PlaybackActive() &&
+            defaultActive(MDS_CMD_DELETE_MORPH_LIGHT_FRAME_LINE))
             DeleteFacialLightFrameLine(app);
     }
     PumpTabCycle(app, input);
@@ -99,17 +115,20 @@ void ConsumeKeyboardInput(MMDApp* app, const KeyboardInputContext& input) {
     ConsumeArrowKeyNavigation(app, input);
 
     // Save also works while an edit control has focus.
-    if (pressed(LetterKey::S) && app->CtrlModifierActive() && input.HasFocus(*app)) {
+    if (pressed(LetterKey::S) && app->CtrlModifierActive() && input.HasFocus(*app) &&
+        defaultActive(MDS_CMD_SAVE_PROJECT)) {
         command(MDS_CMD_SAVE_PROJECT);
         MessageBeep(MB_ICONINFORMATION);
     }
-    if (pressed(LetterKey::P) && enabled() && !app->FrameStepPlayback()) {
+    if (pressed(LetterKey::P) && enabled() && !app->FrameStepPlayback() &&
+        defaultActive(panel::kPlayButton)) {
         CheckDlgButton(main, panel::kPlayButton,
                        app->PlaybackActive() ? BST_UNCHECKED : BST_CHECKED);
         command(panel::kPlayButton);
         SetFocus(main);
     }
-    if (pressed(LetterKey::F) && enabled() && !app->FrameStepPlayback())
+    if (pressed(LetterKey::F) && enabled() && !app->FrameStepPlayback() &&
+        defaultActive(MDS_CMD_PASTE_AT_DIFFERENT_FRAME))
         command(MDS_CMD_PASTE_AT_DIFFERENT_FRAME);
 
     PumpGlobalEnterRegister(app, input);
@@ -118,18 +137,21 @@ void ConsumeKeyboardInput(MMDApp* app, const KeyboardInputContext& input) {
             HandleBoneToolKey(*app, ViewportEditMode::Rotate);
         if (pressed(LetterKey::Z))
             HandleBoneToolKey(*app, ViewportEditMode::Move);
-        if (state.enterKeyState == key::Pressed && state.menuKeyState != key::Held)
+        if (state.enterKeyState == key::Pressed && state.menuKeyState != key::Held &&
+            defaultActive(panel::kRegisterFrameButton))
             command(panel::kRegisterFrameButton);
-        if (pressed(LetterKey::A))
+        if (pressed(LetterKey::A) && defaultActive(panel::kSelectAllBonesButton))
             command(panel::kSelectAllBonesButton);
-        if (pressed(LetterKey::S) && !app->CtrlModifierActive())
+        if (pressed(LetterKey::S) && !app->CtrlModifierActive() &&
+            defaultActive(panel::kSelectUnregisteredBonesButton))
             command(panel::kSelectUnregisteredBonesButton);
-        if (pressed(LetterKey::D))
+        if (pressed(LetterKey::D) && defaultActive(MDS_CMD_CENTER_POSITION_BIAS))
             command(MDS_CMD_CENTER_POSITION_BIAS);
     }
     PumpEscStop(app, input);
     ConsumeNumpadViewPresets(app, input);
-    if (pressed(LetterKey::R) && enabled() && !app->CameraMode() && !app->FrameStepPlayback())
+    if (pressed(LetterKey::R) && enabled() && !app->CameraMode() && !app->FrameStepPlayback() &&
+        defaultActive(MDS_CMD_MULTIPLY_BONE_FRAMES))
         command(MDS_CMD_MULTIPLY_BONE_FRAMES);
 }
 

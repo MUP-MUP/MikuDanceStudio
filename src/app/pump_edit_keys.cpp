@@ -12,6 +12,7 @@
 #include "pump_input.hpp"
 #include "../window/frame_key_selection.hpp"
 #include "../window/window_commands.hpp"
+#include "../window/shortcut_dialog.hpp"
 
 namespace mikudancestudio {
 
@@ -150,6 +151,7 @@ void PumpInterpolationToggle(MMDApp* app, const KeyboardInputContext& input) {
 void PumpDeleteRebuild(MMDApp* app, const KeyboardInputContext& input) {
     const HWND main = app->MainWindow();
     if (!input.AllowsMainWindowCommands(*app) || app->PlaybackActive() ||
+        ShortcutDefaultSuppressed(app, panel::kDeleteFramesButton) ||
         app->state.deleteKeyState != key::Pressed)
         return;
     // An earlier command can transfer focus to a frame edit in this same pass.
@@ -196,7 +198,8 @@ void PumpFullscreenKeys(MMDApp* app, const KeyboardInputContext& input) {
 
 void PumpGlobalEnterRegister(MMDApp* app, const KeyboardInputContext& input) {
     if (app->state.enterKeyState != key::Pressed || app->state.menuKeyState == key::Held ||
-        !app->CameraMode() || app->PlaybackActive() || !input.AllowsShortcuts(*app))
+        ShortcutDefaultSuppressed(app, panel::kRegisterFrameButton) || !app->CameraMode() ||
+        app->PlaybackActive() || !input.AllowsShortcuts(*app))
         return;
     editor::BeginGlobalKeyEdit(*app);
 
