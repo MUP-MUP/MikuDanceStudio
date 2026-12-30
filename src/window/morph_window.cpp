@@ -75,6 +75,13 @@ bool g_docked = true; // default: right black bar
 bool g_enabled = true; // default: shown at startup
 bool g_dockLoaded = false;
 bool g_isChild = false; // current window is the docked child
+int g_layoutWidth = -1; // last size Layout() ran for (skip no-op WM_SIZE)
+int g_layoutHeight = -1;
+bool g_inSizeMove = false; // floating window drag-resize in progress
+bool g_layoutPending = false; // layout deferred until WM_EXITSIZEMOVE
+int g_scrollBarRange = -1; // last scrollbar state pushed (avoid redraws)
+int g_scrollBarPage = -1;
+int g_scrollBarPos = -1;
 
 std::wstring MorphDataPath(const wchar_t* name) {
     return SettingsFilePath(g_app->ExeDir(), name);
@@ -253,14 +260,21 @@ void RefreshRows() {
             InvalidateRect(g_window, nullptr, FALSE);
     }
     if (g_scrollBar) {
-        SCROLLINFO info{};
-        info.cbSize = sizeof(info);
-        info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
-        info.nMin = 0;
-        info.nMax = std::max(0, static_cast<int>(g_filtered.size()) - 1);
-        info.nPage = static_cast<UINT>(visible);
-        info.nPos = g_scroll;
-        SetScrollInfo(g_scrollBar, SB_CTL, &info, TRUE);
+        const int range = std::max(0, static_cast<int>(g_filtered.size()) - 1);
+        if (range != g_scrollBarRange || visible != g_scrollBarPage ||
+            g_scroll != g_scrollBarPos) {
+            g_scrollBarRange = range;
+            g_scrollBarPage = visible;
+            g_scrollBarPos = g_scroll;
+            SCROLLINFO info{};
+            info.cbSize = sizeof(info);
+            info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+            info.nMin = 0;
+            info.nMax = range;
+            info.nPage = static_cast<UINT>(visible);
+            info.nPos = g_scroll;
+            SetScrollInfo(g_scrollBar, SB_CTL, &info, TRUE);
+        }
     }
 }
 
@@ -607,9 +621,50 @@ void Layout() {
     GetClientRect(g_window, &client);
     const int width = static_cast<int>(client.right);
     const int height = static_cast<int>(client.bottom);
-    const auto move = [](HWND control, int x, int y, int w, int h) {
-        if (control)
-            MoveWindow(control, x, y, std::max(w, 0), std::max(h, 0), TRUE);
+    // During a drag-resize of the floating window, moving ~6 controls
+    // per row on every WM_SIZE is the flicker source; run once at the
+    // end (WM_EXITSIZEMOVE). The docked child never sees size-move
+    // messages, so it always lays out immediately (batched below).
+    if (g_inSizeMove) {
+        g_layoutPending = true;
+        return;
+    }
+    const int visible = VisibleRows();
+    EnsureRows(visible);
+    const bool sizeChanged = width != g_layoutWidth || height != g_layoutHeight;
+    g_layoutWidth = width;
+    g_layoutHeight = height;
+    // Batch every control move into one DeferWindowPos transaction so
+    // the whole panel moves atomically in a single paint, instead of
+    // each MoveWindow(..., TRUE) repainting (and erasing) in turn.
+    // Controls already at their target rect are skipped entirely.
+    HDWP defer = BeginDeferWindowPos(16 + static_cast<int>(g_rows.size()) * 6);
+    const auto move = [&](HWND control, int x, int y, int w, int h) {
+        if (!control)
+            return;
+        w = std::max(w, 0);
+        h = std::max(h, 0);
+        RECT current{};
+        GetWindowRect(control, &current);
+        POINT origin{current.left, current.top};
+        ScreenToClient(g_window, &origin);
+        if (origin.x == x && origin.y == y &&
+            current.right - current.left == w &&
+            current.bottom - current.top == h)
+            return;
+        if (defer) {
+            HDWP next = DeferWindowPos(defer, control, nullptr, x, y, w, h,
+                                       SWP_NOZORDER | SWP_NOACTIVATE);
+            if (next)
+                defer = next;
+            else {
+                EndDeferWindowPos(defer);
+                defer = nullptr;
+                MoveWindow(control, x, y, w, h, FALSE);
+            }
+        } else {
+            MoveWindow(control, x, y, w, h, FALSE);
+        }
     };
     // Header: search row, then group checkboxes.
     move(GetDlgItem(g_window, 1000), kMargin, 10, 44, 20);
@@ -623,8 +678,6 @@ void Layout() {
     move(g_countLabel, x + 4, 40, std::max(0, width - x - 12), 20);
     move(g_scrollBar, width - 18, kHeaderHeight, 18, height - kHeaderHeight);
 
-    const int visible = VisibleRows();
-    EnsureRows(visible);
     const int rowLeft = kMargin + kRowPadding;
     const int right = width - 18 - kMargin - kRowPadding; // left of the scrollbar
     const int nextX = right - 28;
@@ -644,32 +697,43 @@ void Layout() {
         move(row.prev, prevX, y + 1, 28, 22);
         move(row.next, nextX, y + 1, 28, 22);
     }
-    if (g_window)
+    if (defer)
+        EndDeferWindowPos(defer);
+    if (sizeChanged)
         InvalidateRect(g_window, nullptr, FALSE); // separator line lengths
     RefreshRows();
 }
 
+// Follow the right letterbox bar. Called from the main window's
+// WM_SIZE (so the dock tracks a drag-resize step for step instead of
+// jumping every 200 ms poll) and from Poll() as a fallback for
+// viewport changes that do not resize the main window.
+void SyncDock() {
+    if (!g_isChild || !g_window || !g_app)
+        return;
+    RECT rect{};
+    if (!DockRect(rect))
+        return;
+    RECT current{};
+    GetWindowRect(g_window, &current);
+    POINT origin{current.left, current.top};
+    ScreenToClient(g_app->MainWindow(), &origin);
+    if (origin.x == rect.left && origin.y == rect.top &&
+        current.right - current.left == rect.right - rect.left &&
+        current.bottom - current.top == rect.bottom - rect.top)
+        return;
+    // No forced redraw: WM_SIZE -> Layout() moves the rows in one
+    // batched transaction and invalidates the background once.
+    // RedrawWindow(RDW_ALLCHILDREN | RDW_UPDATENOW) here repainted
+    // every row control synchronously on each poll tick, which was
+    // the resize flicker.
+    SetWindowPos(g_window, HWND_TOP, rect.left, rect.top,
+                 rect.right - rect.left, rect.bottom - rect.top,
+                 SWP_NOACTIVATE);
+}
+
 void Poll() {
-    if (g_isChild && g_window) {
-        RECT rect{};
-        if (DockRect(rect)) {
-            RECT current{};
-            GetWindowRect(g_window, &current);
-            POINT origin{current.left, current.top};
-            ScreenToClient(g_app->MainWindow(), &origin);
-            if (origin.x != rect.left || origin.y != rect.top ||
-                current.right - current.left != rect.right - rect.left ||
-                current.bottom - current.top != rect.bottom - rect.top)
-            {
-                MoveWindow(g_window, rect.left, rect.top, rect.right - rect.left,
-                           rect.bottom - rect.top, TRUE);
-                SetWindowPos(g_window, HWND_TOP, 0, 0, 0, 0,
-                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                RedrawWindow(g_window, nullptr, nullptr,
-                             RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-            }
-        }
-    }
+    SyncDock();
     auto* model = CurrentModel();
     const int slot = g_app ? g_app->SelectedModelSlot() : -1;
     if (model != g_modelPtr || slot != g_modelSlot ||
@@ -710,9 +774,25 @@ LRESULT CALLBACK MorphWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         SetFocus(g_searchEdit);
         return 0;
     }
-    case WM_SIZE:
+    case WM_ENTERSIZEMOVE:
+        g_inSizeMove = true;
+        return 0;
+    case WM_EXITSIZEMOVE:
+        g_inSizeMove = false;
+        if (g_layoutPending) {
+            g_layoutPending = false;
+            g_layoutWidth = -1; // force the deferred layout
+            Layout();
+        }
+        return 0;
+    case WM_SIZE: {
+        const int width = LOWORD(lParam);
+        const int height = HIWORD(lParam);
+        if (!g_inSizeMove && width == g_layoutWidth && height == g_layoutHeight)
+            return 0; // no-op resize (e.g. dock repositioned only)
         Layout();
         return 0;
+    }
     case WM_TIMER:
         if (wParam == kPollTimerId)
             Poll();
@@ -838,22 +918,36 @@ LRESULT CALLBACK MorphWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         HDC dc = BeginPaint(hwnd, &paint);
         RECT client{};
         GetClientRect(hwnd, &client);
-        HBRUSH brush = CreateSolidBrush(kBg);
-        FillRect(dc, &client, brush);
-        DeleteObject(brush);
-        if (!g_separatorRows.empty()) {
-            HPEN pen = CreatePen(PS_SOLID, 1, kSeparator);
-            HGDIOBJ oldPen = SelectObject(dc, pen);
-            const int left = kMargin + kRowPadding;
-            const int right = static_cast<int>(client.right) - 18 - kMargin - kRowPadding;
-            for (const int row : g_separatorRows) {
-                const int y = kHeaderHeight + row * kRowHeight;
-                MoveToEx(dc, left, y, nullptr);
-                LineTo(dc, right, y);
+        // Double-buffer: background + separator lines composed off
+        // screen, one BitBlt. WS_CLIPCHILDREN keeps row controls out.
+        HDC memory = CreateCompatibleDC(dc);
+        HBITMAP bitmap = CreateCompatibleBitmap(dc, std::max<LONG>(client.right, 1),
+                                                std::max<LONG>(client.bottom, 1));
+        if (memory && bitmap) {
+            HGDIOBJ oldBitmap = SelectObject(memory, bitmap);
+            HBRUSH brush = CreateSolidBrush(kBg);
+            FillRect(memory, &client, brush);
+            DeleteObject(brush);
+            if (!g_separatorRows.empty()) {
+                HPEN pen = CreatePen(PS_SOLID, 1, kSeparator);
+                HGDIOBJ oldPen = SelectObject(memory, pen);
+                const int left = kMargin + kRowPadding;
+                const int right = static_cast<int>(client.right) - 18 - kMargin - kRowPadding;
+                for (const int row : g_separatorRows) {
+                    const int y = kHeaderHeight + row * kRowHeight;
+                    MoveToEx(memory, left, y, nullptr);
+                    LineTo(memory, right, y);
+                }
+                SelectObject(memory, oldPen);
+                DeleteObject(pen);
             }
-            SelectObject(dc, oldPen);
-            DeleteObject(pen);
+            BitBlt(dc, 0, 0, client.right, client.bottom, memory, 0, 0, SRCCOPY);
+            SelectObject(memory, oldBitmap);
         }
+        if (bitmap)
+            DeleteObject(bitmap);
+        if (memory)
+            DeleteObject(memory);
         EndPaint(hwnd, &paint);
         return 0;
     }
@@ -876,14 +970,10 @@ LRESULT CALLBACK MorphWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         static HBRUSH brush = CreateSolidBrush(kSurface);
         return reinterpret_cast<LRESULT>(brush);
     }
-    case WM_ERASEBKGND: {
-        RECT client{};
-        GetClientRect(hwnd, &client);
-        HBRUSH brush = CreateSolidBrush(kBg);
-        FillRect(reinterpret_cast<HDC>(wParam), &client, brush);
-        DeleteObject(brush);
+    case WM_ERASEBKGND:
+        // WM_PAINT fills the whole client (double-buffered); erasing
+        // here too only added a visible flash between the two fills.
         return 1;
-    }
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
         info->ptMinTrackSize = g_isChild ? POINT{240, 200} : POINT{540, 320};
@@ -908,6 +998,13 @@ LRESULT CALLBACK MorphWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         g_isChild = false;
         g_draggingRow = -1;
         g_focusedEditRow = -1;
+        g_layoutWidth = -1;
+        g_layoutHeight = -1;
+        g_inSizeMove = false;
+        g_layoutPending = false;
+        g_scrollBarRange = -1;
+        g_scrollBarPage = -1;
+        g_scrollBarPos = -1;
         return 0;
     default:
         return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -985,6 +1082,10 @@ void OpenMorphWindow(MMDApp* app) {
         return;
     ShowWindow(window, SW_SHOW);
     SetForegroundWindow(window);
+}
+
+void SyncMorphDock() {
+    SyncDock();
 }
 
 bool MorphDockedRect(RECT& rect) {

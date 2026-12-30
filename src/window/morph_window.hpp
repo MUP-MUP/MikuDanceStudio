@@ -32,4 +32,8 @@ void SetMorphWindowDocked(MMDApp* app, bool docked);
 // children when the main window has WS_CLIPCHILDREN, so either one
 // painting the full client width erases the docked panel.
 bool MorphDockedRect(RECT& rect);
+// Reposition the docked panel to the current right letterbox bar.
+// Call from the main window's WM_SIZE so the dock follows a
+// drag-resize smoothly instead of in 200 ms poll steps.
+void SyncMorphDock();
 } // namespace mikudancestudio

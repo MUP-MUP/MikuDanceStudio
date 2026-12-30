@@ -6,6 +6,7 @@
 #include <cstdlib>
 
 #include "file_dialog.hpp"
+#include "morph_window.hpp"
 #include "settings_path.hpp"
 #include "window_timers.hpp"
 
@@ -100,6 +101,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         app->WindowLayoutReady() = 0;
         HandleWindowSize(app);
         app->WindowLayoutReady() = 1;
+        SyncMorphDock(); // docked morph panel follows the resize
         return 0;
     case WM_ERASEBKGND:
         return 0;

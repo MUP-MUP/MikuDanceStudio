@@ -391,9 +391,15 @@ struct RetargetRow {
 struct RetargetDialogState {
     MMDApp* app = nullptr;
     std::vector<RetargetRow>* rows = nullptr;
+    HWND panel = nullptr; // scrollable row area below the fixed header
+    HWND header = nullptr;
+    HWND okButton = nullptr;
+    HWND cancelButton = nullptr;
     int scroll = 0;
     bool accepted = false;
 };
+constexpr int kRetargetHeaderHeight = 44;
+constexpr int kRetargetRowHeight = 30;
 std::wstring SjisWide(const std::string& sjis) {
     if (sjis.empty())
         return {};
@@ -430,16 +436,154 @@ int SuggestTarget(const std::string& source,
     }
     return best;
 }
-void LayoutRetargetRows(HWND hwnd, RetargetDialogState* state) {
+int RetargetContentHeight(const RetargetDialogState* state) {
+    return static_cast<int>(state->rows->size()) * kRetargetRowHeight + 8;
+}
+int RetargetPanelHeight(HWND panel) {
+    RECT client{};
+    GetClientRect(panel, &client);
+    return static_cast<int>(client.bottom);
+}
+void UpdateRetargetScrollBar(RetargetDialogState* state) {
+    SCROLLINFO info{};
+    info.cbSize = sizeof(info);
+    info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    info.nMin = 0;
+    info.nMax = RetargetContentHeight(state);
+    info.nPage = static_cast<UINT>(std::max(1, RetargetPanelHeight(state->panel)));
+    info.nPos = state->scroll;
+    SetScrollInfo(state->panel, SB_VERT, &info, TRUE);
+}
+void ScrollRetargetTo(RetargetDialogState* state, int scroll) {
+    const int maxScroll = std::max(
+        0, RetargetContentHeight(state) - RetargetPanelHeight(state->panel));
+    scroll = std::clamp(scroll, 0, maxScroll);
+    const int dy = state->scroll - scroll;
+    if (dy == 0) {
+        UpdateRetargetScrollBar(state);
+        return;
+    }
+    state->scroll = scroll;
+    // Move the combo children and the already-painted labels together
+    // in one blit; only the newly exposed strip repaints. The old code
+    // MoveWindow'd every combo with repaint and invalidated the whole
+    // dialog with erase, so each scroll step flashed and rows painted
+    // over the header/buttons (they shared one unclipped surface).
+    RECT clip{};
+    GetClientRect(state->panel, &clip);
+    ScrollWindowEx(state->panel, 0, dy, nullptr, &clip, nullptr, nullptr,
+                   SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE);
+    UpdateRetargetScrollBar(state);
+}
+// Fixed header (title + OK/Cancel) and a clipped scroll panel below
+// it; row combos are children of the panel, so scrolling can never
+// paint over the header.
+void LayoutRetargetDialog(HWND hwnd, RetargetDialogState* state) {
     RECT client{};
     GetClientRect(hwnd, &client);
-    int y = 44 - state->scroll;
-    for (auto& row : *state->rows) {
-        if (row.combo)
-            MoveWindow(row.combo, 330, y, client.right - 345, 220, TRUE);
-        y += 30;
+    if (state->header)
+        MoveWindow(state->header, 12, 10, std::max(0L, client.right - 212), 30,
+                   FALSE);
+    if (state->okButton)
+        MoveWindow(state->okButton, client.right - 188, 8, 80, 26, FALSE);
+    if (state->cancelButton)
+        MoveWindow(state->cancelButton, client.right - 100, 8, 80, 26, FALSE);
+    if (state->panel)
+        MoveWindow(state->panel, 0, kRetargetHeaderHeight, client.right,
+                   std::max(0L, client.bottom - kRetargetHeaderHeight), FALSE);
+    UpdateRetargetScrollBar(state);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+void PaintRetargetLabels(HWND panel, RetargetDialogState* state) {
+    PAINTSTRUCT paint{};
+    HDC dc = BeginPaint(panel, &paint);
+    RECT client{};
+    GetClientRect(panel, &client);
+    // Double-buffered: fill + labels composed off screen, one blit.
+    HDC memory = CreateCompatibleDC(dc);
+    HBITMAP bitmap = CreateCompatibleBitmap(
+        dc, std::max<LONG>(client.right, 1), std::max<LONG>(client.bottom, 1));
+    if (memory && bitmap) {
+        HGDIOBJ oldBitmap = SelectObject(memory, bitmap);
+        HBRUSH brush = CreateSolidBrush(RGB(0x2B, 0x2B, 0x2E));
+        FillRect(memory, &client, brush);
+        DeleteObject(brush);
+        SetBkMode(memory, TRANSPARENT);
+        SetTextColor(memory, RGB(0xE8, 0xE8, 0xEA));
+        const bool english = state->app->EnglishUI() != 0;
+        int y = 8 - state->scroll;
+        for (const auto& row : *state->rows) {
+            if (y + kRetargetRowHeight >= 0 && y < client.bottom) {
+                wchar_t label[256] = {};
+                swprintf_s(label, L"%s %s  (%d keys, %u-%u)",
+                           row.morph ? (english ? L"[morph]" : L"［モーフ］")
+                                     : (english ? L"[bone]" : L"［ボーン］"),
+                           SjisWide(row.source).c_str(), row.count, row.first,
+                           row.last);
+                TextOutW(memory, 12, y, label,
+                         static_cast<int>(wcslen(label)));
+            }
+            y += kRetargetRowHeight;
+        }
+        BitBlt(dc, 0, 0, client.right, client.bottom, memory, 0, 0, SRCCOPY);
+        SelectObject(memory, oldBitmap);
     }
-    InvalidateRect(hwnd, nullptr, TRUE);
+    if (bitmap)
+        DeleteObject(bitmap);
+    if (memory)
+        DeleteObject(memory);
+    EndPaint(panel, &paint);
+}
+LRESULT CALLBACK RetargetPanelProc(HWND hwnd, UINT message, WPARAM wParam,
+                                   LPARAM lParam) {
+    auto* state =
+        reinterpret_cast<RetargetDialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (message == WM_CREATE) {
+        auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        state = static_cast<RetargetDialogState*>(create->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
+        return 0;
+    }
+    if (!state)
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    switch (message) {
+    case WM_ERASEBKGND:
+        return 1; // paint fills (double-buffered)
+    case WM_PAINT:
+        PaintRetargetLabels(hwnd, state);
+        return 0;
+    case WM_VSCROLL: {
+        const int page = std::max(1, RetargetPanelHeight(hwnd) - kRetargetRowHeight);
+        int scroll = state->scroll;
+        switch (LOWORD(wParam)) {
+        case SB_LINEUP: scroll -= kRetargetRowHeight; break;
+        case SB_LINEDOWN: scroll += kRetargetRowHeight; break;
+        case SB_PAGEUP: scroll -= page; break;
+        case SB_PAGEDOWN: scroll += page; break;
+        case SB_THUMBTRACK:
+        case SB_THUMBPOSITION: {
+            SCROLLINFO info{};
+            info.cbSize = sizeof(info);
+            info.fMask = SIF_TRACKPOS;
+            GetScrollInfo(hwnd, SB_VERT, &info);
+            scroll = info.nTrackPos;
+            break;
+        }
+        case SB_TOP: scroll = 0; break;
+        case SB_BOTTOM: scroll = RetargetContentHeight(state); break;
+        default: return 0;
+        }
+        ScrollRetargetTo(state, scroll);
+        return 0;
+    }
+    case WM_MOUSEWHEEL:
+        ScrollRetargetTo(state, state->scroll +
+                                    (static_cast<short>(HIWORD(wParam)) > 0
+                                         ? -kRetargetRowHeight * 3
+                                         : kRetargetRowHeight * 3));
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
 }
 LRESULT CALLBACK RetargetDialogProc(HWND hwnd, UINT message, WPARAM wParam,
                                     LPARAM lParam) {
@@ -451,20 +595,45 @@ LRESULT CALLBACK RetargetDialogProc(HWND hwnd, UINT message, WPARAM wParam,
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
         const HINSTANCE instance = create->hInstance;
         const bool english = state->app->EnglishUI() != 0;
-        CreateWindowExW(
+        state->header = CreateWindowExW(
             0, L"STATIC",
             english ? L"Unmatched tracks: choose a target (replaces ALL its keys)"
                     : L"モデルに無いトラックです。割り当て先を選んでください"
                       L"（割り当て先の既存キーは全て置き換わります）",
-            WS_CHILD | WS_VISIBLE, 12, 10, 700, 30, hwnd, nullptr, instance,
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 12, 10, 500, 30, hwnd,
+            nullptr, instance, nullptr);
+        state->okButton = CreateWindowExW(
+            0, L"BUTTON", L"OK",
+            WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP |
+                WS_CLIPSIBLINGS,
+            520, 8, 80, 26, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)), instance,
             nullptr);
+        state->cancelButton = CreateWindowExW(
+            0, L"BUTTON", english ? L"Cancel" : L"キャンセル",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP |
+                WS_CLIPSIBLINGS,
+            608, 8, 80, 26, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), instance,
+            nullptr);
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        state->panel = CreateWindowExW(
+            0, L"MdsRetargetPanel", nullptr,
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN |
+                WS_CLIPSIBLINGS,
+            0, kRetargetHeaderHeight, client.right,
+            std::max(0L, client.bottom - kRetargetHeaderHeight), hwnd, nullptr,
+            instance, state);
         auto* model = state->app->SelectedModel();
+        int y = 4;
         for (auto& row : *state->rows) {
             row.combo = CreateWindowExW(
                 0, L"COMBOBOX", nullptr,
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST |
-                    WS_VSCROLL,
-                330, 44, 360, 220, hwnd, nullptr, instance, nullptr);
+                    WS_VSCROLL | WS_CLIPSIBLINGS,
+                330, y, std::max(0L, client.right - 365), 220, state->panel,
+                nullptr, instance, nullptr);
             SendMessageW(row.combo, CB_ADDSTRING, 0,
                          reinterpret_cast<LPARAM>(
                              english ? L"(do not load)" : L"（読み込まない）"));
@@ -478,74 +647,36 @@ LRESULT CALLBACK RetargetDialogProc(HWND hwnd, UINT message, WPARAM wParam,
             }
             SendMessageW(row.combo, CB_SETCURSEL,
                          static_cast<WPARAM>(row.suggested + 1), 0);
+            y += kRetargetRowHeight;
         }
-        CreateWindowExW(0, L"BUTTON", L"OK",
-                        WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP,
-                        520, 8, 80, 26, hwnd,
-                        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)),
-                        instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", english ? L"Cancel" : L"キャンセル",
-                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 608,
-                        8, 80, 26, hwnd,
-                        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)),
-                        instance, nullptr);
-        SCROLLINFO info{};
-        info.cbSize = sizeof(info);
-        info.fMask = SIF_RANGE | SIF_PAGE;
-        info.nMax = static_cast<int>(state->rows->size()) * 30 + 44;
-        info.nPage = 520;
-        SetScrollInfo(hwnd, SB_VERT, &info, TRUE);
-        LayoutRetargetRows(hwnd, state);
+        LayoutRetargetDialog(hwnd, state);
         return 0;
     }
     if (!state)
         return DefWindowProcW(hwnd, message, wParam, lParam);
-    if (message == WM_PAINT) {
+    switch (message) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
         PAINTSTRUCT paint{};
         HDC dc = BeginPaint(hwnd, &paint);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(0xE8, 0xE8, 0xEA));
-        const bool english = state->app->EnglishUI() != 0;
-        int y = 48 - state->scroll;
-        for (const auto& row : *state->rows) {
-            wchar_t label[256] = {};
-            swprintf_s(label, L"%s %s  (%d keys, %u-%u)",
-                       row.morph ? (english ? L"[morph]" : L"［モーフ］")
-                                 : (english ? L"[bone]" : L"［ボーン］"),
-                       SjisWide(row.source).c_str(), row.count, row.first,
-                       row.last);
-            TextOutW(dc, 12, y, label, static_cast<int>(wcslen(label)));
-            y += 30;
-        }
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        client.bottom = kRetargetHeaderHeight; // panel paints itself
+        HBRUSH brush = CreateSolidBrush(RGB(0x2B, 0x2B, 0x2E));
+        FillRect(dc, &client, brush);
+        DeleteObject(brush);
         EndPaint(hwnd, &paint);
         return 0;
     }
-    if (message == WM_VSCROLL) {
-        const int maxScroll =
-            std::max(0, static_cast<int>(state->rows->size()) * 30 + 44 - 520);
-        switch (LOWORD(wParam)) {
-        case SB_LINEUP: state->scroll -= 30; break;
-        case SB_LINEDOWN: state->scroll += 30; break;
-        case SB_PAGEUP: state->scroll -= 480; break;
-        case SB_PAGEDOWN: state->scroll += 480; break;
-        case SB_THUMBTRACK:
-        case SB_THUMBPOSITION:
-            state->scroll = HIWORD(wParam);
-            break;
-        }
-        state->scroll = std::clamp(state->scroll, 0, maxScroll);
-        SetScrollPos(hwnd, SB_VERT, state->scroll, TRUE);
-        LayoutRetargetRows(hwnd, state);
+    case WM_SIZE:
+        LayoutRetargetDialog(hwnd, state);
         return 0;
-    }
-    if (message == WM_MOUSEWHEEL) {
-        SendMessageW(hwnd, WM_VSCROLL,
-                     static_cast<short>(HIWORD(wParam)) > 0 ? SB_LINEUP
-                                                        : SB_LINEDOWN,
-                     0);
+    case WM_MOUSEWHEEL:
+        if (state->panel)
+            SendMessageW(state->panel, WM_MOUSEWHEEL, wParam, lParam);
         return 0;
-    }
-    if (message == WM_COMMAND) {
+    case WM_COMMAND:
         if (LOWORD(wParam) == IDOK) {
             // Read choices before the combos are destroyed with the dialog.
             for (auto& row : *state->rows) {
@@ -563,8 +694,8 @@ LRESULT CALLBACK RetargetDialogProc(HWND hwnd, UINT message, WPARAM wParam,
             DestroyWindow(hwnd);
             return 0;
         }
-    }
-    if (message == WM_CLOSE) {
+        return 0;
+    case WM_CLOSE:
         DestroyWindow(hwnd);
         return 0;
     }
@@ -582,6 +713,14 @@ bool ShowRetargetDialog(MMDApp& app, std::vector<RetargetRow>& rows) {
         wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(IDC_ARROW));
         if (!RegisterClassW(&wc))
             return false;
+        WNDCLASSW panel{};
+        panel.lpfnWndProc = RetargetPanelProc;
+        panel.hInstance = instance;
+        panel.lpszClassName = L"MdsRetargetPanel";
+        panel.hbrBackground = CreateSolidBrush(RGB(0x2B, 0x2B, 0x2E));
+        panel.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(IDC_ARROW));
+        if (!RegisterClassW(&panel))
+            return false;
         registered = true;
     }
     RetargetDialogState state;
@@ -594,7 +733,7 @@ bool ShowRetargetDialog(MMDApp& app, std::vector<RetargetRow>& rows) {
         WS_EX_DLGMODALFRAME, L"MdsRetargetDialog",
         app.EnglishUI() ? L"Load motion (retarget)"
                         : L"モーション読込（リターゲット）",
-        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VSCROLL,
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
         parentRect.left + 160, parentRect.top + 120, 720, 560, parent,
         nullptr, instance, &state);
     if (!dialog)
