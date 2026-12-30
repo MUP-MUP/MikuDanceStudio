@@ -178,6 +178,11 @@ int CameraPipPosition();
 // PiP size: % of viewport width, or 0 = fit the full black-bar width
 // when placed in a black bar (the default).
 int CameraPipSizePercent();
+// Camera-mode safe frame + centre crosshair (オプション > カメラモード表示,
+// persisted in Data\safe_frame.txt). Percent is of the viewport size.
+bool SafeFrameEnabled();
+int SafeFramePercent();
+int CrosshairSizePx();
 // Preview-only bone-animation freeze (ボーン無効 button). Not saved to PMM.
 bool BoneAnimationDisabled();
 void SetBoneAnimationDisabled(bool disabled);

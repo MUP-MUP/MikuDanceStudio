@@ -19,6 +19,10 @@ class MMDApp;
 // persists in Data\morph_window.txt.
 void OpenMorphWindow(MMDApp* app);
 bool MorphWindowDocked(MMDApp& app);
+// Shown by default at startup; オプション > モーフ窓 > モーフ窓を表示
+// turns it off (persisted as the second field of morph_window.txt).
+bool MorphWindowEnabled(MMDApp& app);
+void SetMorphWindowEnabled(MMDApp* app, bool enabled);
 void SetMorphWindowDocked(MMDApp* app, bool docked);
 // When the morph window is currently docked as a visible child of the
 // main window, returns its rectangle in main-client coordinates. The

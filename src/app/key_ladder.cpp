@@ -115,10 +115,47 @@ void ConsumeKeyboardInput(MMDApp* app, const KeyboardInputContext& input) {
     ConsumeArrowKeyNavigation(app, input);
 
     // Save also works while an edit control has focus.
-    if (pressed(LetterKey::S) && app->CtrlModifierActive() && input.HasFocus(*app) &&
-        defaultActive(MDS_CMD_SAVE_PROJECT)) {
-        command(MDS_CMD_SAVE_PROJECT);
-        MessageBeep(MB_ICONINFORMATION);
+    // Ctrl+Shift+S = Save As, Ctrl+Alt+Shift+S = Increment and Save.
+    if (pressed(LetterKey::S) && app->CtrlModifierActive() && input.HasFocus(*app)) {
+        if (app->ShiftModifierActive() && app->AltModifierActive()) {
+            if (defaultActive(MDS_CMD_INCREMENT_AND_SAVE))
+                command(MDS_CMD_INCREMENT_AND_SAVE);
+        } else if (app->ShiftModifierActive()) {
+            if (defaultActive(MDS_CMD_SAVE_PROJECT_AS))
+                command(MDS_CMD_SAVE_PROJECT_AS);
+        } else if (!app->AltModifierActive() && defaultActive(MDS_CMD_SAVE_PROJECT)) {
+            command(MDS_CMD_SAVE_PROJECT);
+            MessageBeep(MB_ICONINFORMATION);
+        }
+    }
+    // Edge-triggered non-letter defaults (Space/Home/End/yen).
+    {
+        static bool wasDown[256] = {};
+        const auto edge = [&](int vk) {
+            const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+            const bool fired = down && !wasDown[vk];
+            wasDown[vk] = down;
+            return fired;
+        };
+        const bool space = edge(VK_SPACE);
+        const bool home = edge(VK_HOME);
+        const bool end = edge(VK_END);
+        const bool yen = edge(VK_OEM_5) | edge(VK_OEM_102);
+        if (enabled() && !app->CtrlModifierActive() && !app->AltModifierActive()) {
+            if (space && !app->FrameStepPlayback() && defaultActive(panel::kPlayButton)) {
+                CheckDlgButton(main, panel::kPlayButton,
+                               app->PlaybackActive() ? BST_UNCHECKED : BST_CHECKED);
+                command(panel::kPlayButton);
+                SetFocus(main);
+            }
+            if (home && !app->PlaybackActive() && defaultActive(panel::kFirstFrameButton))
+                command(panel::kFirstFrameButton);
+            if (end && !app->PlaybackActive() && defaultActive(panel::kLastFrameButton))
+                command(panel::kLastFrameButton);
+            if (yen && !app->PlaybackActive() &&
+                defaultActive(MDS_CMD_RESET_POSITION_ROTATION))
+                command(MDS_CMD_RESET_POSITION_ROTATION);
+        }
     }
     if (pressed(LetterKey::P) && enabled() && !app->FrameStepPlayback() &&
         defaultActive(panel::kPlayButton)) {

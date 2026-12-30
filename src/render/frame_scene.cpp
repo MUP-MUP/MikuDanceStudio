@@ -501,6 +501,46 @@ void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
     device->SetPixelShader(nullptr);
 }
 
+// Camera-mode indicator: safe-frame rectangle + centre crosshair, so
+// camera mode is obvious at a glance. Editor-only (never recorded).
+void DrawSafeFrame(MMDApp* app, D3DRenderer* renderer) {
+    auto* device = renderer->device;
+    if (!app->CameraMode() || !SafeFrameEnabled() ||
+        app->RecordingWindow() != nullptr || mme::EffectsActive())
+        return;
+    D3DVIEWPORT9 view{};
+    if (FAILED(device->GetViewport(&view)) || view.Width < 64 || view.Height < 64)
+        return;
+    const float percent = static_cast<float>(SafeFramePercent()) / 100.0f;
+    const float w = view.Width * percent;
+    const float h = view.Height * percent;
+    const float left = view.X + (view.Width - w) / 2.0f;
+    const float top = view.Y + (view.Height - h) / 2.0f;
+    const float right = left + w;
+    const float bottom = top + h;
+    const float cx = view.X + view.Width / 2.0f;
+    const float cy = view.Y + view.Height / 2.0f;
+    const float arm = CrosshairSizePx() / 2.0f;
+    constexpr D3DCOLOR kTeal = 0xFF2DD4BFu;
+    const ColoredScreenVertex vertices[] = {
+        {left, top, 0.0f, 1.0f, kTeal},    {right, top, 0.0f, 1.0f, kTeal},
+        {right, top, 0.0f, 1.0f, kTeal},   {right, bottom, 0.0f, 1.0f, kTeal},
+        {right, bottom, 0.0f, 1.0f, kTeal}, {left, bottom, 0.0f, 1.0f, kTeal},
+        {left, bottom, 0.0f, 1.0f, kTeal}, {left, top, 0.0f, 1.0f, kTeal},
+        {cx - arm, cy, 0.0f, 1.0f, kTeal}, {cx + arm, cy, 0.0f, 1.0f, kTeal},
+        {cx, cy - arm, 0.0f, 1.0f, kTeal}, {cx, cy + arm, 0.0f, 1.0f, kTeal},
+    };
+    device->SetTexture(0, nullptr);
+    device->SetVertexShader(nullptr);
+    device->SetPixelShader(nullptr);
+    device->SetRenderState(D3DRS_LIGHTING, FALSE);
+    device->SetRenderState(D3DRS_ZENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    device->SetFVF(kColoredScreenVertexFvf);
+    device->DrawPrimitiveUP(D3DPT_LINELIST, 6, vertices, sizeof(ColoredScreenVertex));
+    device->SetRenderState(D3DRS_ZENABLE, TRUE);
+}
+
 } // namespace
 
 bool RenderFrameScene(MMDApp* app) {
@@ -536,6 +576,8 @@ bool RenderFrameScene(MMDApp* app) {
         DrawEditorOverlays(app, renderer, world);
     if (!capturing)
         DrawCameraPip(app, renderer);
+    if (!capturing)
+        DrawSafeFrame(app, renderer);
 
     const HRESULT hr = mme::EndScene(app, device);
     DumpAccessoryScreenTexture(app, device);

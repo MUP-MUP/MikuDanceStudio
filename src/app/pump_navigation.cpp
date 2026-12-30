@@ -15,6 +15,8 @@
 #include "pump_input.hpp"
 #include "../render/camera.hpp"
 #include "../window/window_commands.hpp"
+#include "../window/shortcut_dialog.hpp"
+#include "mikudancestudio/panel_controls.hpp"
 
 namespace mikudancestudio {
 
@@ -130,6 +132,9 @@ void ConsumeArrowKeyNavigation(MMDApp* app, const KeyboardInputContext& input) {
                 else
                     JumpPrevKeyframe(app);
             }
+        } else if (ShortcutDefaultSuppressed(
+                       app, forward ? panel::kNextFrameButton : panel::kPreviousFrameButton)) {
+            // Left/Right reassigned in shortcut settings.
         } else if (button == key::Pressed) {
             StepFrame(app, forward);
             state.keyRepeatTimer = 0;
@@ -449,7 +454,25 @@ bool ZoomViewportToCursor(MMDApp* app, short wheel) {
     return true;
 }
 
+namespace {
+// View drags only count when the press started inside the viewport;
+// starting on the timeline must not move the view.
+bool DragStartedInViewport(MMDApp* app, std::int32_t buttonState, bool& latched) {
+    if (buttonState == key::Pressed) {
+        const RECT view = app->ViewportRect();
+        latched = app->MouseX() > view.left && app->MouseX() < view.right &&
+                  app->MouseY() > view.top && app->MouseY() < view.bottom;
+    }
+    if (buttonState == key::Released || buttonState == key::Up)
+        latched = false;
+    return latched;
+}
+} // namespace
+
 void ConsumeRightButtonDrag(MMDApp* app) {
+    static bool startedInViewport = false;
+    if (!DragStartedInViewport(app, app->RightMouseButtonState(), startedInViewport))
+        return;
     if (app->RightMouseButtonHeld() && ViewportInputEnabled(*app)) {
         if (IsEditingCameraFollowTarget(*app))
             SetCameraFollowHintHighlighted(app, true);
@@ -462,6 +485,9 @@ void ConsumeRightButtonDrag(MMDApp* app) {
 }
 
 void ConsumeMiddleButtonPan(MMDApp* app) {
+    static bool startedInViewport = false;
+    if (!DragStartedInViewport(app, app->MiddleMouseButtonState(), startedInViewport))
+        return;
     if (app->MiddleMouseButtonHeld() && ViewportInputEnabled(*app))
         PanViewport(app, PanSource::MiddleButton);
     // Updating the readouts can synchronously deliver a button release.

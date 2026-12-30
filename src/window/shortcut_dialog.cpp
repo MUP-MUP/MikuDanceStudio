@@ -52,7 +52,14 @@ const std::map<int, Binding>& DefaultBindings() {
         {MDS_CMD_TOGGLE_MODEL_NON_DISPLAY, {'V', kModShift}},
         {panel::kPasteButton, {'V', kModCtrl}},
         {panel::kCopyFramesButton, {'C', kModCtrl}},
-        {panel::kPlayButton, {'P', 0}},
+        {panel::kPlayButton, {VK_SPACE, 0}},
+        {panel::kPreviousFrameButton, {VK_LEFT, 0}},
+        {panel::kNextFrameButton, {VK_RIGHT, 0}},
+        {panel::kFirstFrameButton, {VK_HOME, 0}},
+        {panel::kLastFrameButton, {VK_END, 0}},
+        {MDS_CMD_SAVE_PROJECT_AS, {'S', kModCtrl | kModShift}},
+        {MDS_CMD_INCREMENT_AND_SAVE, {'S', kModCtrl | kModShift | kModAlt}},
+        {MDS_CMD_RESET_POSITION_ROTATION, {VK_OEM_5, 0}},
         {panel::kSelectAllBonesButton, {'A', 0}},
         {panel::kSelectUnregisteredBonesButton, {'S', 0}},
         {panel::kRegisterFrameButton, {VK_RETURN, 0}},
@@ -138,6 +145,7 @@ std::wstring KeyName(int vk) {
     case VK_PRIOR: return L"PageUp";
     case VK_NEXT: return L"PageDown";
     case VK_INSERT: return L"Insert";
+    case VK_OEM_5: return L"\uFFE5";
     default: break;
     }
     if (vk >= VK_F1 && vk <= VK_F24)
@@ -265,7 +273,18 @@ BOOL CALLBACK HarvestButton(HWND child, LPARAM param) {
     (*context->second)[id] = true;
     Row row;
     row.commandId = id;
-    row.label = L"ボタン > " + label;
+    const wchar_t* friendly = nullptr;
+    switch (id) {
+    case panel::kPreviousFrameButton: friendly = L"1フレーム前"; break;
+    case panel::kNextFrameButton: friendly = L"1フレーム次"; break;
+    case panel::kFirstFrameButton: friendly = L"最初のフレーム（0フレーム）"; break;
+    case panel::kLastFrameButton: friendly = L"最後のキーがあるフレーム"; break;
+    case panel::kCopyFramesButton: friendly = L"選択しているキーフレームをコピー"; break;
+    case panel::kPasteButton: friendly = L"キーフレームをペースト"; break;
+    case panel::kPlayButton: friendly = L"再生／停止"; break;
+    default: break;
+    }
+    row.label = std::wstring(L"ボタン > ") + (friendly ? std::wstring(friendly) : label);
     context->first->push_back(row);
     return TRUE;
 }
@@ -289,7 +308,6 @@ std::vector<Row> BuildRows(MMDApp& app) {
         {L"固定 > ボーン選択ツール", {'C', 0}},
         {L"固定 > モデル切り替え", {VK_TAB, 0}},
         {L"固定 > モデル切り替え（逆順）", {VK_TAB, kModShift}},
-        {L"固定 > フレーム移動（←/→）", {VK_LEFT, 0}},
         {L"固定 > 前後のキーへ移動（↑/↓）", {VK_UP, 0}},
         {L"固定 > テンキー視点プリセット", {VK_NUMPAD0, 0}},
         {L"固定 > 自動補間切り替え", {VK_OEM_6, 0}},

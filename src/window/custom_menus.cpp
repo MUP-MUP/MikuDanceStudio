@@ -39,7 +39,7 @@ namespace {
 HMENU g_scriptMenu = nullptr;
 HMENU g_optionsMenu = nullptr;
 HMENU g_viewMenu = nullptr; // 表示 (rebuilt below; hosts カメラ小窓)
-bool g_cameraPipEnabled = false; // in-memory only (prototype)
+bool g_cameraPipEnabled = true; // default ON (button/menu toggle, session only)
 int g_pipPosition = 5; // 0=右下 1=左下 2=右上 3=左上 4=右黒帯下 5=左黒帯下 6=左黒帯上 7=左黒帯中 8=右黒帯上 9=右黒帯中 (default 左黒帯・下)
 int g_pipSizePercent = 0; // 0 = 黒帯幅に合わせる (default), else % of viewport width
 bool g_pipLoaded = false;
@@ -117,6 +117,42 @@ void LoadPipSettings(MMDApp& app) {
             if (size == 0 || size == 20 || size == 25 || size == 30 || size == 40)
                 g_pipSizePercent = size;
         }
+    }
+}
+
+// ---- camera-mode safe frame / crosshair (Data\safe_frame.txt) ----
+bool g_safeEnabled = true;
+int g_safePercent = 90;
+int g_crosshairPx = 16;
+bool g_safeLoaded = false;
+constexpr int kSafePercents[] = {70, 80, 90, 95};
+constexpr int kCrosshairSizes[] = {8, 16, 24, 32};
+
+void LoadSafeSettings(MMDApp& app) {
+    if (g_safeLoaded)
+        return;
+    g_safeLoaded = true;
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"safe_frame.txt").c_str(), L"rt") == 0 && stream) {
+        int enabled = 1, percent = 90, cross = 16;
+        if (fscanf_s(stream, "%d %d %d", &enabled, &percent, &cross) >= 1) {
+            g_safeEnabled = enabled != 0;
+            for (int v : kSafePercents)
+                if (v == percent)
+                    g_safePercent = percent;
+            for (int v : kCrosshairSizes)
+                if (v == cross)
+                    g_crosshairPx = cross;
+        }
+        fclose(stream);
+    }
+}
+
+void SaveSafeSettings(MMDApp& app) {
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"safe_frame.txt").c_str(), L"wt") == 0 && stream) {
+        fprintf(stream, "%d %d %d\n", g_safeEnabled ? 1 : 0, g_safePercent, g_crosshairPx);
+        fclose(stream);
     }
 }
 
@@ -1288,6 +1324,19 @@ void SyncCustomMenuChecks(MMDApp* app) {
                         MDS_CMD_PIP_SIZE_MEDIUM, MDS_CMD_PIP_SIZE_LARGE})
             CheckMenuItem(g_optionsMenu, id,
                           MF_BYCOMMAND | (id == pipSizeId ? MF_CHECKED : MF_UNCHECKED));
+        CheckMenuItem(g_optionsMenu, MDS_CMD_MORPH_WINDOW_TOGGLE,
+                      MF_BYCOMMAND | (MorphWindowEnabled(*app) ? MF_CHECKED : MF_UNCHECKED));
+        LoadSafeSettings(*app);
+        CheckMenuItem(g_optionsMenu, MDS_CMD_SAFE_FRAME_TOGGLE,
+                      MF_BYCOMMAND | (g_safeEnabled ? MF_CHECKED : MF_UNCHECKED));
+        for (int i = 0; i < 4; ++i) {
+            CheckMenuItem(g_optionsMenu, MDS_CMD_SAFE_FRAME_SIZE_FIRST + i,
+                          MF_BYCOMMAND | (kSafePercents[i] == g_safePercent ? MF_CHECKED
+                                                                             : MF_UNCHECKED));
+            CheckMenuItem(g_optionsMenu, MDS_CMD_CROSSHAIR_SIZE_FIRST + i,
+                          MF_BYCOMMAND | (kCrosshairSizes[i] == g_crosshairPx ? MF_CHECKED
+                                                                               : MF_UNCHECKED));
+        }
         LoadFreezeSettings(*app);
         CheckMenuRadioItem(g_optionsMenu, MDS_CMD_FREEZE_POSE_CURRENT,
                            MDS_CMD_FREEZE_POSE_INITIAL,
@@ -1388,6 +1437,24 @@ void SetupCustomMenus(MMDApp* app) {
                 english ? L"Morph window" : L"表情モーフウィンドウ");
     g_viewMenu = newView;
     HMENU newPhysics = BuildMenuFromIds(items, kPhysicsIds, _countof(kPhysicsIds));
+    // Increment and Save directly under 名前を付けて保存 (208).
+    for (int i = 0; i < GetMenuItemCount(newFile); ++i) {
+        if (GetMenuItemID(newFile, i) == MDS_CMD_SAVE_PROJECT_AS) {
+            InsertMenuW(newFile, static_cast<UINT>(i + 1), MF_BYPOSITION | MF_STRING,
+                        MDS_CMD_INCREMENT_AND_SAVE,
+                        english ? L"Increment and Save" : L"連番で保存（Increment and Save）");
+            break;
+        }
+    }
+    // 位置・角度初期化 under the existing rotation reset (302).
+    for (int i = 0; i < GetMenuItemCount(newEdit); ++i) {
+        if (GetMenuItemID(newEdit, i) == MDS_CMD_RESET_BONE_CAMERA_ROTATION) {
+            InsertMenuW(newEdit, static_cast<UINT>(i + 1), MF_BYPOSITION | MF_STRING,
+                        MDS_CMD_RESET_POSITION_ROTATION,
+                        english ? L"Reset position && rotation" : L"選択ボーン／カメラの位置・角度初期化");
+            break;
+        }
+    }
 
     g_scriptMenu = CreatePopupMenu();
     g_optionsMenu = CreatePopupMenu();
@@ -1462,12 +1529,37 @@ void SetupCustomMenus(MMDApp* app) {
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(freezeMenu),
                 english ? L"Bone freeze" : L"ボーン無効");
     HMENU morphMenu = CreatePopupMenu();
+    AppendMenuW(morphMenu, MF_STRING, MDS_CMD_MORPH_WINDOW_TOGGLE,
+                english ? L"Show morph window" : L"モーフ窓を表示");
+    AppendMenuW(morphMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(morphMenu, MF_STRING, MDS_CMD_MORPH_DOCK_RIGHT_BAR,
                 english ? L"Dock in right black bar" : L"右黒帯にドック");
     AppendMenuW(morphMenu, MF_STRING, MDS_CMD_MORPH_FLOATING,
                 english ? L"Floating window" : L"切り離し（フローティング）");
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(morphMenu),
                 english ? L"Morph window" : L"モーフ窓");
+    LoadSafeSettings(*app);
+    HMENU safeMenu = CreatePopupMenu();
+    AppendMenuW(safeMenu, MF_STRING, MDS_CMD_SAFE_FRAME_TOGGLE,
+                english ? L"Show safe frame && crosshair" : L"セーフフレームと十字を表示");
+    HMENU safeSizeMenu = CreatePopupMenu();
+    for (int i = 0; i < 4; ++i) {
+        wchar_t label[32];
+        swprintf_s(label, L"%d%%", kSafePercents[i]);
+        AppendMenuW(safeSizeMenu, MF_STRING, MDS_CMD_SAFE_FRAME_SIZE_FIRST + i, label);
+    }
+    AppendMenuW(safeMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(safeSizeMenu),
+                english ? L"Safe frame size" : L"セーフフレームのサイズ");
+    HMENU crossMenu = CreatePopupMenu();
+    for (int i = 0; i < 4; ++i) {
+        wchar_t label[32];
+        swprintf_s(label, L"%d px", kCrosshairSizes[i]);
+        AppendMenuW(crossMenu, MF_STRING, MDS_CMD_CROSSHAIR_SIZE_FIRST + i, label);
+    }
+    AppendMenuW(safeMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(crossMenu),
+                english ? L"Crosshair size" : L"クロスヘアのサイズ");
+    AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(safeMenu),
+                english ? L"Camera mode display" : L"カメラモード表示");
     AppendMenuW(g_optionsMenu, MF_STRING, MDS_CMD_SHORTCUT_SETTINGS,
                 english ? L"Shortcut settings" : L"ショートカット設定");
     AppendMenuW(g_optionsMenu, MF_SEPARATOR, 0, nullptr);
@@ -1520,9 +1612,6 @@ void SetupCustomMenus(MMDApp* app) {
         const wchar_t* tipEn;
         bool toggle = false; // push-like checkbox: checked paints teal
     } kKeyButtons[] = {
-        {panel::kMorphWindowButton, L"モーフ窓", L"Morphs",
-         L"表情モーフウィンドウを開く（検索・グループ絞り込み・スライダー）",
-         L"Open the morph window (search, group filter, sliders)"},
         {panel::kSelectAllKeysButton, L"全キー選択", L"All keys",
          L"全てのキーを選択（モデル: ボーン/モーフ/表示、カメラモード: 全グローバルトラック）",
          L"Select all keys (model: bone/morph/display; camera mode: all global tracks)"},
@@ -1594,6 +1683,10 @@ void SetupCustomMenus(MMDApp* app) {
     HandleWindowSize(app);
     app->WindowLayoutReady() = 1;
     InvalidateRect(window, nullptr, TRUE);
+    // Morph window is on by default (オプション > モーフ窓 to turn off);
+    // open after layout so the right black bar geometry is known.
+    if (MorphWindowEnabled(*app))
+        OpenMorphWindow(app);
 }
 
 bool CameraPipEnabled() {
@@ -1606,6 +1699,18 @@ int CameraPipPosition() {
 
 int CameraPipSizePercent() {
     return g_pipSizePercent;
+}
+
+bool SafeFrameEnabled() {
+    return g_safeEnabled;
+}
+
+int SafeFramePercent() {
+    return g_safePercent;
+}
+
+int CrosshairSizePx() {
+    return g_crosshairPx;
 }
 
 
@@ -1725,8 +1830,50 @@ bool HandleCustomMenuCommand(MMDApp* app, int id) {
     }
     if (HandleKeyActionButton(app, id))
         return true;
-    if (id == panel::kMorphWindowButton || id == MDS_CMD_MORPH_WINDOW) {
+    if (id == MDS_CMD_MORPH_WINDOW) {
         OpenMorphWindow(app);
+        return true;
+    }
+    if (id == MDS_CMD_MORPH_WINDOW_TOGGLE) {
+        SetMorphWindowEnabled(app, !MorphWindowEnabled(*app));
+        SyncCustomMenuChecks(app);
+        InvalidateRect(app->MainWindow(), nullptr, FALSE);
+        return true;
+    }
+    if (id == MDS_CMD_INCREMENT_AND_SAVE) {
+        files::IncrementAndSave(*app);
+        return true;
+    }
+    if (id == MDS_CMD_RESET_POSITION_ROTATION) {
+        if (app->CameraMode())
+            SendMessageA(app->MainWindow(), WM_COMMAND, panel::kResetCameraButton, 0);
+        else if (app->SelectedModel())
+            ResetSelectedBonePose(app);
+        InvalidateRect(app->MainWindow(), nullptr, FALSE);
+        return true;
+    }
+    if (id == MDS_CMD_SAFE_FRAME_TOGGLE) {
+        LoadSafeSettings(*app);
+        g_safeEnabled = !g_safeEnabled;
+        SaveSafeSettings(*app);
+        SyncCustomMenuChecks(app);
+        InvalidateRect(app->MainWindow(), nullptr, FALSE);
+        return true;
+    }
+    if (id >= MDS_CMD_SAFE_FRAME_SIZE_FIRST && id <= MDS_CMD_SAFE_FRAME_SIZE_LAST) {
+        LoadSafeSettings(*app);
+        g_safePercent = kSafePercents[id - MDS_CMD_SAFE_FRAME_SIZE_FIRST];
+        SaveSafeSettings(*app);
+        SyncCustomMenuChecks(app);
+        InvalidateRect(app->MainWindow(), nullptr, FALSE);
+        return true;
+    }
+    if (id >= MDS_CMD_CROSSHAIR_SIZE_FIRST && id <= MDS_CMD_CROSSHAIR_SIZE_LAST) {
+        LoadSafeSettings(*app);
+        g_crosshairPx = kCrosshairSizes[id - MDS_CMD_CROSSHAIR_SIZE_FIRST];
+        SaveSafeSettings(*app);
+        SyncCustomMenuChecks(app);
+        InvalidateRect(app->MainWindow(), nullptr, FALSE);
         return true;
     }
     if (id == panel::kBoneDisableButton) {

@@ -52,7 +52,6 @@ void LayoutTimelineControls(HWND hwnd, int side, int bottom) {
     // Custom buttons: two right-anchored rows of uniform width so they
     // no longer collide with the copy group on one long row.
     const int kCustomButtons[] = {
-        panel::kMorphWindowButton,          // モーフ窓
         panel::kSelectAllKeysButton,        // 全キー選択
         panel::kSelectTargetKeysButton,     // 対象全キー
         panel::kPhysicsReleaseButton,       // 物理解除

@@ -111,6 +111,48 @@ void SaveProjectAs(MMDApp& app) {
     }
 }
 
+// Increment and Save (After Effects style): bump the last number
+// group in the current project file name (zero padding preserved;
+// no number -> append _2) and save under the new name. Unsaved
+// projects fall back to Save As.
+void IncrementAndSave(MMDApp& app) {
+    app.state.enterKeyState = 1;
+    if (!*app.EnvFileName()) {
+        SaveProjectAs(app);
+        return;
+    }
+    std::wstring path = app.EnvFileName();
+    const std::size_t slash = path.find_last_of(L"\\/");
+    const std::size_t nameStart = slash == std::wstring::npos ? 0 : slash + 1;
+    const std::size_t dot = path.find_last_of(L'.');
+    const std::size_t stemEnd =
+        (dot != std::wstring::npos && dot > nameStart) ? dot : path.size();
+    std::size_t numEnd = stemEnd;
+    while (numEnd > nameStart && path[numEnd - 1] < L'0' || numEnd > nameStart && path[numEnd - 1] > L'9')
+        --numEnd;
+    std::size_t numStart = numEnd;
+    while (numStart > nameStart && path[numStart - 1] >= L'0' && path[numStart - 1] <= L'9')
+        --numStart;
+    std::wstring next;
+    if (numStart == numEnd) {
+        next = path.substr(0, stemEnd) + L"_2" + path.substr(stemEnd);
+    } else {
+        const long long value = std::wcstoll(path.substr(numStart, numEnd - numStart).c_str(),
+                                             nullptr, 10) + 1;
+        std::wstring digits = std::to_wstring(value);
+        if (digits.size() < numEnd - numStart)
+            digits.insert(0, numEnd - numStart - digits.size(), L'0');
+        next = path.substr(0, numStart) + digits + path.substr(numEnd);
+    }
+    if (next.size() >= 256) {
+        SaveProjectAs(app);
+        return;
+    }
+    wcscpy_s(app.state.envFileName, next.c_str());
+    SaveSceneFile(app);
+    AddRecentProject(app, next.c_str());
+}
+
 void SavePose(MMDApp& app) {
     if (app.CameraMode())
         return;

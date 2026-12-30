@@ -48,6 +48,7 @@ void NewProject(MMDApp& app);
 void OpenProject(MMDApp& app);
 void SaveProject(MMDApp& app);
 void SaveProjectAs(MMDApp& app);
+void IncrementAndSave(MMDApp& app);
 bool ConfirmClose(MMDApp& app);
 void SavePose(MMDApp& app);
 void SaveMotion(MMDApp& app);

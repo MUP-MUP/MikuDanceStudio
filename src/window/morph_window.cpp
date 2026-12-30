@@ -71,6 +71,7 @@ int g_frame = -1;
 RECT g_savedRect{};
 bool g_savedRectValid = false;
 bool g_docked = true; // default: right black bar
+bool g_enabled = true; // default: shown at startup
 bool g_dockLoaded = false;
 bool g_isChild = false; // current window is the docked child
 
@@ -84,9 +85,11 @@ void LoadDockSetting() {
     g_dockLoaded = true;
     FILE* stream = nullptr;
     if (_wfopen_s(&stream, MorphDataPath(L"morph_window.txt").c_str(), L"rt") == 0 && stream) {
-        int value = 1;
-        if (fscanf_s(stream, "%d", &value) == 1)
+        int value = 1, enabled = 1;
+        if (fscanf_s(stream, "%d %d", &value, &enabled) >= 1) {
             g_docked = value != 0;
+            g_enabled = enabled != 0;
+        }
         fclose(stream);
     }
 }
@@ -94,7 +97,7 @@ void LoadDockSetting() {
 void SaveDockSetting() {
     FILE* stream = nullptr;
     if (_wfopen_s(&stream, MorphDataPath(L"morph_window.txt").c_str(), L"wt") == 0 && stream) {
-        fprintf(stream, "%d\n", g_docked ? 1 : 0);
+        fprintf(stream, "%d %d\n", g_docked ? 1 : 0, g_enabled ? 1 : 0);
         fclose(stream);
     }
 }
@@ -1000,6 +1003,25 @@ bool MorphWindowDocked(MMDApp& app) {
     g_app = &app;
     LoadDockSetting();
     return g_docked;
+}
+
+bool MorphWindowEnabled(MMDApp& app) {
+    g_app = &app;
+    LoadDockSetting();
+    return g_enabled;
+}
+
+void SetMorphWindowEnabled(MMDApp* app, bool enabled) {
+    if (!app)
+        return;
+    g_app = app;
+    LoadDockSetting();
+    g_enabled = enabled;
+    SaveDockSetting();
+    if (enabled)
+        OpenMorphWindow(app);
+    else if (g_window && IsWindow(g_window))
+        DestroyWindow(g_window);
 }
 
 void SetMorphWindowDocked(MMDApp* app, bool docked) {
