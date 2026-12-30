@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "file_dialog.hpp"
+#include "settings_path.hpp"
 
 #include <Windows.h>
 #include <commdlg.h>
@@ -230,7 +231,7 @@ bool LocateAccessory(MMDApp& app, Path& path) {
 
 namespace {
 std::wstring SettingsPath(MMDApp& app) {
-    return std::wstring(app.ExeDir()) + L"Data\\settings.txt";
+    return SettingsFilePath(app.ExeDir(), L"settings.txt");
 }
 std::string WideToUtf8(const std::wstring& text) {
     if (text.empty())

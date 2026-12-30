@@ -34,6 +34,7 @@
 #include "key_action_buttons.hpp"
 #include "morph_window.hpp"
 #include "shortcut_dialog.hpp"
+#include "settings_path.hpp"
 
 namespace mikudancestudio {
 namespace {
@@ -59,7 +60,7 @@ int g_bgMode = -1; // loaded lazily
 int g_lastBlackFlag = -1;
 
 std::wstring DataPath(MMDApp& app, const wchar_t* name) {
-    return std::wstring(app.ExeDir()) + L"Data\\" + name;
+    return SettingsFilePath(app.ExeDir(), name);
 }
 
 int LoadBgMode(MMDApp& app) {
@@ -1951,12 +1952,23 @@ LRESULT CALLBACK SettingsDialogProc(HWND hwnd, UINT message, WPARAM wParam,
                                 : L"（空欄の場合は前回のフォルダ）",
                         WS_CHILD | WS_VISIBLE, 12, 86, 300, 18, hwnd, nullptr, instance,
                         nullptr);
+        CreateWindowExW(0, L"STATIC",
+                        english ? L"Settings folder (%APPDATA%)" : L"設定フォルダ（%APPDATA%）",
+                        WS_CHILD | WS_VISIBLE, 12, 126, 300, 18, hwnd, nullptr, instance,
+                        nullptr);
+        CreateWindowExW(0, L"STATIC", SettingsFolder(state->app->ExeDir()).c_str(),
+                        WS_CHILD | WS_VISIBLE | SS_PATHELLIPSIS, 12, 146, 360, 18, hwnd,
+                        nullptr, instance, nullptr);
+        CreateWindowExW(0, L"BUTTON", english ? L"Open" : L"開く",
+                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 142, 80,
+                        24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(1003)),
+                        instance, nullptr);
         CreateWindowExW(0, L"BUTTON", L"OK",
-                        WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 292, 126,
+                        WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 292, 180,
                         80, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)),
                         instance, nullptr);
         CreateWindowExW(0, L"BUTTON", english ? L"Cancel" : L"キャンセル",
-                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 126, 80,
+                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 180, 80,
                         26, hwnd,
                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), instance,
                         nullptr);
@@ -1988,6 +2000,11 @@ LRESULT CALLBACK SettingsDialogProc(HWND hwnd, UINT message, WPARAM wParam,
                     SetWindowTextW(state->folderEdit, folder);
                 CoTaskMemFree(pidl);
             }
+            return 0;
+        }
+        if (id == 1003) {
+            ShellExecuteW(hwnd, L"open", SettingsFolder(state->app->ExeDir()).c_str(),
+                          nullptr, nullptr, SW_SHOWNORMAL);
             return 0;
         }
         if (id == 1002) {
@@ -2037,7 +2054,7 @@ void ShowSettingsDialog(MMDApp* app) {
         WS_EX_DLGMODALFRAME, L"MdsSettingsDialog",
         app->EnglishUI() ? L"Settings" : L"設定",
         WS_POPUP | WS_CAPTION | WS_SYSMENU, parentRect.left + 200,
-        parentRect.top + 200, 492, 196, parent, nullptr, instance, &state);
+        parentRect.top + 200, 492, 250, parent, nullptr, instance, &state);
     if (!dialog)
         return;
     EnableWindow(parent, FALSE);

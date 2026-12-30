@@ -10,6 +10,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "morph_window.hpp"
+#include "settings_path.hpp"
 
 #include <Windows.h>
 #include <commctrl.h>
@@ -76,7 +77,7 @@ bool g_dockLoaded = false;
 bool g_isChild = false; // current window is the docked child
 
 std::wstring MorphDataPath(const wchar_t* name) {
-    return std::wstring(g_app->ExeDir()) + L"Data\\" + name;
+    return SettingsFilePath(g_app->ExeDir(), name);
 }
 
 void LoadDockSetting() {

@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "file_dialog.hpp"
+#include "settings_path.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -207,7 +208,7 @@ bool g_recentLoaded = false;
 HMENU g_recentMenu = nullptr;
 
 std::wstring RecentFilePath(MMDApp& app) {
-    return std::wstring(app.ExeDir()) + L"Data\\recent_pmm.txt";
+    return SettingsFilePath(app.ExeDir(), L"recent_pmm.txt");
 }
 
 void LoadRecentProjects(MMDApp& app) {
@@ -359,7 +360,7 @@ bool g_recentModelsLoaded = false;
 HMENU g_recentModelsMenu = nullptr;
 
 std::wstring RecentModelsFilePath(MMDApp& app) {
-    return std::wstring(app.ExeDir()) + L"Data\\recent_models.txt";
+    return SettingsFilePath(app.ExeDir(), L"recent_models.txt");
 }
 
 void LoadRecentModels(MMDApp& app) {

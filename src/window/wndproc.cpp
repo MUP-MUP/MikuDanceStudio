@@ -6,6 +6,7 @@
 #include <cstdlib>
 
 #include "file_dialog.hpp"
+#include "settings_path.hpp"
 #include "window_timers.hpp"
 
 #include "mikudancestudio/mmd_app.hpp"
@@ -19,9 +20,8 @@ void SaveWindowSettings(MMDApp& app, HWND hwnd) {
     WINDOWPLACEMENT placement{};
     placement.length = sizeof(placement);
     GetWindowPlacement(hwnd, &placement);
-    SetCurrentDirectoryW(app.ExeDir());
     FILE* f = nullptr;
-    if (fopen_s(&f, "Data\\mmconfig.ini", "wt") != 0)
+    if (_wfopen_s(&f, SettingsFilePath(app.ExeDir(), L"mmconfig.ini").c_str(), L"wt") != 0)
         return;
 
     const RECT& rect = placement.rcNormalPosition;

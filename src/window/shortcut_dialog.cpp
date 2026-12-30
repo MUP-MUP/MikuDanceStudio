@@ -5,6 +5,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
+#include "settings_path.hpp"
 #include <commctrl.h>
 
 #include <algorithm>
@@ -81,7 +82,7 @@ bool g_loaded = false;
 std::map<int, bool> g_wasDown; // edge detection for dispatch polling
 
 std::wstring ShortcutsPath(MMDApp& app) {
-    return std::wstring(app.ExeDir()) + L"Data\\shortcuts.txt";
+    return SettingsFilePath(app.ExeDir(), L"shortcuts.txt");
 }
 
 void EnsureLoaded(MMDApp& app) {

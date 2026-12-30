@@ -22,6 +22,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "file_dialog.hpp"
+#include "settings_path.hpp"
 #include "mikudancestudio/menu_commands.h"
 #include <Windows.h>
 #include <commctrl.h>
@@ -118,7 +119,7 @@ WindowStartup InitMainWindowAndD3D(MMDApp* app, HINSTANCE hInstance, int nShowCm
         s.ThemeColorAt(i) = kDefaultThemeColors[i];
 
     FILE* stream = nullptr; // 0x47AA1B
-    if (fopen_s(&stream, "Data\\color.txt", "rt") == 0) {
+    if (_wfopen_s(&stream, SettingsFilePath(app->ExeDir(), L"color.txt").c_str(), L"rt") == 0) {
         char line[256];
         // The stock file separates every colour group with a blank line and
         // a descriptive heading.  Consume only syntactically valid RGB rows;
@@ -178,7 +179,7 @@ WindowStartup InitMainWindowAndD3D(MMDApp* app, HINSTANCE hInstance, int nShowCm
 
     int X = 0, Y = 0, nWidth = 0, nHeight = 0;
     int tmp = 0;
-    if (fopen_s(&stream, "Data\\mmconfig.ini", "rt") != 0) { // 0x47B642
+    if (_wfopen_s(&stream, SettingsFilePath(app->ExeDir(), L"mmconfig.ini").c_str(), L"rt") != 0) { // 0x47B642
         // no config: default 2500x1600, clamped to the work area, centered
         RECT work{};
         SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
