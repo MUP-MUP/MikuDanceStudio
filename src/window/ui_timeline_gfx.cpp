@@ -4,6 +4,7 @@
 
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
+#include "mikudancestudio/timeline_selection_grid.hpp"
 
 namespace mikudancestudio {
 
@@ -38,6 +39,19 @@ void TimelineDrawTicks(int frameOffset, int width) {
     SelectObject(strip, oldPen);
     DeleteObject(center);
     SelectObject(strip, oldBrush);
+
+    // The strip bitmap is only blitted by WM_PAINT inside its invalid
+    // region, and the strip now sits at TimelineOriginY()..+50 (see
+    // HandleWindowPaint). Callers still invalidate the pre-stacked
+    // layout rectangle (y 95..146, or an empty rect in CenterTimeline),
+    // which no longer covers the strip: the redrawn waveform stayed
+    // clipped out of every paint and only appeared after a window
+    // resize invalidated the whole client area. Invalidate the real
+    // strip here so every redraw reaches the screen.
+    if (g_Block && g_Block->MainWindow()) {
+        const RECT area{6, TimelineOriginY(), width - 4, TimelineOriginY() + 50};
+        InvalidateRect(g_Block->MainWindow(), &area, FALSE);
+    }
 }
 
 } // namespace mikudancestudio

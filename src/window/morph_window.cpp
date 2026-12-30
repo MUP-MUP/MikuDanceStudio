@@ -29,6 +29,7 @@
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/panel_controls.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
+#include "mikudancestudio/timeline_selection_grid.hpp"
 #include "../model/selected_keys.hpp"
 
 namespace mikudancestudio {
@@ -37,6 +38,7 @@ namespace {
 constexpr int kHeaderHeight = 66;
 constexpr int kRowHeight = 30;
 constexpr int kMargin = 8;
+constexpr int kRowPadding = 6; // extra left/right inset for morph rows
 constexpr int kSearchEditId = 1001;
 constexpr int kFirstCheckId = 1010; // + panel - 1
 constexpr int kScrollBarId = 1020;
@@ -46,6 +48,7 @@ constexpr COLORREF kSurface = RGB(0x3A, 0x3A, 0x3E);
 constexpr COLORREF kText = RGB(0xE8, 0xE8, 0xEA);
 constexpr COLORREF kBorder = RGB(0x5A, 0x5A, 0x60);
 constexpr COLORREF kAccent = RGB(0x14, 0xB8, 0xA6);
+constexpr COLORREF kSeparator = RGB(0x4A, 0x4A, 0x52);
 
 HWND g_window = nullptr;
 MMDApp* g_app = nullptr;
@@ -118,8 +121,10 @@ struct Row {
     HWND prev = nullptr;
     HWND next = nullptr;
     int morph = -1;
+    bool selected = false; // its timeline track is the selected one
 };
 std::vector<Row> g_rows;
+std::vector<int> g_separatorRows; // pool rows starting a new morph group
 
 bool English() {
     return g_app && g_app->EnglishUI() != 0;
@@ -181,6 +186,11 @@ std::wstring FormatValue(float value) {
 void RefreshRows() {
     auto* model = CurrentModel();
     const int visible = VisibleRows();
+    std::vector<int> selectedMorphs;
+    if (model && model->displayFrames)
+        for (int i = 0; i < model->facialFrameCount; ++i)
+            if (model->displayFrames[i].selected)
+                selectedMorphs.push_back(model->displayFrames[i].targetIndex);
     g_scroll = std::clamp(g_scroll, 0, std::max(0, static_cast<int>(g_filtered.size()) - visible));
     for (int i = 0; i < static_cast<int>(g_rows.size()); ++i) {
         auto& row = g_rows[i];
@@ -191,6 +201,14 @@ void RefreshRows() {
                           static_cast<unsigned>(g_filtered[index]) < model->morphCount;
         const int morph = show ? g_filtered[index] : -1;
         row.morph = morph;
+        const bool selected =
+            morph >= 0 && std::find(selectedMorphs.begin(), selectedMorphs.end(), morph) !=
+                              selectedMorphs.end();
+        if (row.selected != selected) {
+            row.selected = selected;
+            if (row.name)
+                InvalidateRect(row.name, nullptr, TRUE);
+        }
         for (HWND control : {row.name, row.slider, row.edit, row.reg, row.prev, row.next})
             if (IsWindowVisible(control) != (show ? TRUE : FALSE))
                 ShowWindow(control, show ? SW_SHOW : SW_HIDE);
@@ -209,6 +227,26 @@ void RefreshRows() {
             SetControlText(row.edit, FormatValue(record.value));
             g_updating = false;
         }
+    }
+    // Separator lines sit above pool rows whose morph panel (group)
+    // differs from the row above; repaint the background only when
+    // that set changes (scroll/filter/model), not on every poll.
+    std::vector<int> separators;
+    if (model && model->morphs) {
+        for (int i = 1; i < visible && g_scroll + i < static_cast<int>(g_filtered.size()); ++i) {
+            const int prev = g_filtered[g_scroll + i - 1];
+            const int cur = g_filtered[g_scroll + i];
+            if (prev >= 0 && cur >= 0 &&
+                static_cast<unsigned>(prev) < model->morphCount &&
+                static_cast<unsigned>(cur) < model->morphCount &&
+                model->morphs[prev].panel != model->morphs[cur].panel)
+                separators.push_back(i);
+        }
+    }
+    if (separators != g_separatorRows) {
+        g_separatorRows = separators;
+        if (g_window)
+            InvalidateRect(g_window, nullptr, FALSE);
     }
     if (g_scrollBar) {
         SCROLLINFO info{};
@@ -288,14 +326,69 @@ void SetScroll(int scroll) {
     RefreshRows();
 }
 
-void SelectMorphTrack(mdl::ModelRecord& model, int morph) {
+void SelectMorphTrack(mdl::ModelRecord& model, int morph, bool exclusive = false,
+                      bool scrollIntoView = false) {
     if (!model.displayFrames)
         return;
+    bool listed = false;
+    for (int i = 0; i < model.facialFrameCount; ++i)
+        listed = listed || model.displayFrames[i].targetIndex == morph;
+    if (!listed)
+        return; // morph has no timeline track; leave selection alone
+    if (exclusive) {
+        // Same set as clicking the track name in the timeline itself.
+        if (model.boneSelection)
+            std::fill_n(model.boneSelection, model.boneCount, 0);
+        model.displayKeyframesPresent = 0;
+    }
     for (int i = 0; i < model.facialFrameCount; ++i)
         model.displayFrames[i].selected = model.displayFrames[i].targetIndex == morph ? 1 : 0;
+    if (scrollIntoView && model.displayGroups && model.groupCount > 2) {
+        // Expand the morph group, then move the track-list scroll so
+        // this morph's row is inside the visible page. Sequence
+        // numbers mirror DrawModelTracks: root row 0, then a header
+        // per group with child rows under expanded groups (group 1,
+        // display, has none; group 2 is the morph list). An entry
+        // with sequence s shows at display row s - boneListPos.
+        model.displayGroups[2].flags = 1;
+        int sequence = 0;
+        int target = -1;
+        for (int group = 1; group < model.groupCount && target < 0; ++group) {
+            ++sequence; // group header
+            if (!model.displayGroups[group].flags || group == 1)
+                continue;
+            if (group == 2) {
+                for (int i = 0; i < model.facialFrameCount; ++i) {
+                    ++sequence;
+                    if (model.displayFrames[i].targetIndex == morph) {
+                        target = sequence;
+                        break;
+                    }
+                }
+            } else if (model.displayBones) {
+                for (std::uint32_t i = 0; i < model.displayBoneCount; ++i)
+                    if (model.displayBones[i].groupIndex == group)
+                        ++sequence;
+            }
+        }
+        if (target > 0 && g_app) {
+            RECT client{};
+            GetClientRect(g_app->MainWindow(), &client);
+            const int page = std::max(
+                1, (static_cast<int>(client.bottom) - 303 - TimelineOriginY()) /
+                           kTimelineTrackRowHeight -
+                       1);
+            if (target <= model.boneListPos)
+                model.boneListPos = target - 1;
+            else if (target - model.boneListPos > page)
+                model.boneListPos = target - page;
+            model.boneListPos = std::max(0, model.boneListPos);
+        }
+    }
     RebuildTimelineTrackPanel(g_app);
     PanelPaint(g_app);
     SelectionReeval(g_app);
+    RefreshRows(); // name highlight follows the new selection
 }
 
 void ApplyValue(int poolRow, float value) {
@@ -379,6 +472,13 @@ void JumpRowKey(int poolRow, bool next) {
 // nudging the slider under the cursor).
 LRESULT CALLBACK ControlSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
                                      UINT_PTR, DWORD_PTR) {
+    if (msg == WM_SETCURSOR) {
+        const int id = GetDlgCtrlID(hwnd);
+        if (id >= 3000 && (id - 3000) % 10 == 0) { // morph name: clickable
+            SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(IDC_HAND)));
+            return TRUE;
+        }
+    }
     if (msg == WM_MOUSEWHEEL && g_window) {
         SendMessageW(g_window, WM_MOUSEWHEEL, wParam, lParam);
         return 0;
@@ -478,7 +578,8 @@ void EnsureRows(int count) {
         const int i = static_cast<int>(g_rows.size());
         const int base = 3000 + i * 10;
         Row row;
-        row.name = MakeControl(L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, base);
+        row.name = MakeControl(L"STATIC", L"",
+                               SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOTIFY, 0, base);
         row.slider = MakeControl(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 0,
                                  base + 1);
         SendMessageW(row.slider, TBM_SETRANGE, TRUE, MAKELONG(0, 1000));
@@ -519,24 +620,27 @@ void Layout() {
 
     const int visible = VisibleRows();
     EnsureRows(visible);
-    const int right = width - 18 - kMargin; // left of the scrollbar
+    const int rowLeft = kMargin + kRowPadding;
+    const int right = width - 18 - kMargin - kRowPadding; // left of the scrollbar
     const int nextX = right - 28;
     const int prevX = nextX - 32;
     const int regX = prevX - 48;
     const int editX = regX - 60;
     // Narrow (docked) widths shrink the name column first.
     const int nameWidth = std::clamp(width / 4, 64, 150);
-    const int sliderX = kMargin + nameWidth + 4;
+    const int sliderX = rowLeft + nameWidth + 4;
     for (int i = 0; i < static_cast<int>(g_rows.size()); ++i) {
         const int y = kHeaderHeight + i * kRowHeight + 3;
         auto& row = g_rows[i];
-        move(row.name, kMargin, y, nameWidth, 24);
+        move(row.name, rowLeft, y, nameWidth, 24);
         move(row.slider, sliderX, y, editX - 6 - sliderX, 24);
         move(row.edit, editX, y + 1, 56, 22);
         move(row.reg, regX, y + 1, 44, 22);
         move(row.prev, prevX, y + 1, 28, 22);
         move(row.next, nextX, y + 1, 28, 22);
     }
+    if (g_window)
+        InvalidateRect(g_window, nullptr, FALSE); // separator line lengths
     RefreshRows();
 }
 
@@ -628,7 +732,11 @@ LRESULT CALLBACK MorphWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             const int poolRow = (id - 3000) / 10;
             const int kind = (id - 3000) % 10;
             if (poolRow < static_cast<int>(g_rows.size())) {
-                if (kind == 2 && notification == EN_SETFOCUS)
+                if (kind == 0 &&
+                    (notification == STN_CLICKED || notification == STN_DBLCLK)) {
+                    if (auto* model = CurrentModel(); model && g_rows[poolRow].morph >= 0)
+                        SelectMorphTrack(*model, g_rows[poolRow].morph, true, true);
+                } else if (kind == 2 && notification == EN_SETFOCUS)
                     g_focusedEditRow = poolRow;
                 else if (kind == 2 && notification == EN_KILLFOCUS) {
                     if (g_focusedEditRow == poolRow)
@@ -720,10 +828,38 @@ LRESULT CALLBACK MorphWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         }
         return 0;
     }
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        HDC dc = BeginPaint(hwnd, &paint);
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        HBRUSH brush = CreateSolidBrush(kBg);
+        FillRect(dc, &client, brush);
+        DeleteObject(brush);
+        if (!g_separatorRows.empty()) {
+            HPEN pen = CreatePen(PS_SOLID, 1, kSeparator);
+            HGDIOBJ oldPen = SelectObject(dc, pen);
+            const int left = kMargin + kRowPadding;
+            const int right = static_cast<int>(client.right) - 18 - kMargin - kRowPadding;
+            for (const int row : g_separatorRows) {
+                const int y = kHeaderHeight + row * kRowHeight;
+                MoveToEx(dc, left, y, nullptr);
+                LineTo(dc, right, y);
+            }
+            SelectObject(dc, oldPen);
+            DeleteObject(pen);
+        }
+        EndPaint(hwnd, &paint);
+        return 0;
+    }
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLORBTN: {
         HDC dc = reinterpret_cast<HDC>(wParam);
-        SetTextColor(dc, kText);
+        bool selectedName = false;
+        for (const auto& row : g_rows)
+            selectedName = selectedName ||
+                           (row.name == reinterpret_cast<HWND>(lParam) && row.selected);
+        SetTextColor(dc, selectedName ? kAccent : kText);
         SetBkColor(dc, kBg);
         static HBRUSH brush = CreateSolidBrush(kBg);
         return reinterpret_cast<LRESULT>(brush);
