@@ -128,6 +128,8 @@ void PushGlobalKeyUndo(MMDApp&) {
 } // namespace editor
 void BeginModelKeyUndo(mdl::ModelRecord&, int, std::size_t, bool, bool) {
 }
+void AppendBoneKeyToUndo(mdl::ModelRecord*, int) {
+}
 void ReloadModels(MMDApp*) {
 }
 void RefreshLightPanel(MMDApp*) {
