@@ -377,9 +377,9 @@ bool ConfirmTarget(MMDApp& app, const char* target, bool legacy) {
 // ---- モーション読込（リターゲット） ----
 // Lists VMD morph tracks first, then bone tracks, with no same-name track with no same-name track on the selected
 // model; each row maps the source track to a target bone/morph (or
-// 読み込まない). Similar names are pre-selected (あ2 -> あ). Matched
-// tracks load as usual; mapped tracks replace the target's existing
-// keys inside the source range. One undo entry for the whole load.
+// 読み込まない, the default for every unmatched track; no similar-name
+// auto-suggestion). Matched tracks load as usual; mapped tracks replace
+// ALL of the target's existing keys. One undo entry for the whole load.
 struct RetargetRow {
     bool morph = false;
     std::string source; // SJIS
@@ -397,9 +397,11 @@ struct RetargetDialogState {
     HWND cancelButton = nullptr;
     int scroll = 0;
     bool accepted = false;
+    HFONT font = nullptr;   // slightly smaller than the system default
+    HBRUSH comboBrush = nullptr;
 };
 constexpr int kRetargetHeaderHeight = 44;
-constexpr int kRetargetRowHeight = 30;
+constexpr int kRetargetRowHeight = 27;
 std::wstring SjisWide(const std::string& sjis) {
     if (sjis.empty())
         return {};
@@ -410,31 +412,6 @@ std::wstring SjisWide(const std::string& sjis) {
     MultiByteToWideChar(932, 0, sjis.c_str(), -1, wide.data(), size);
     wide.resize(static_cast<std::size_t>(size - 1));
     return wide;
-}
-int SuggestTarget(const std::string& source,
-                  const std::vector<std::string>& targets) {
-    // Strip trailing digits / separators: あ2 -> あ, arm_L1 -> arm_L.
-    std::string base = source;
-    while (!base.empty() &&
-           (std::isdigit(static_cast<unsigned char>(base.back())) ||
-            base.back() == '_' || base.back() == ' ' || base.back() == '-'))
-        base.pop_back();
-    if (!base.empty() && base != source)
-        for (std::size_t i = 0; i < targets.size(); ++i)
-            if (targets[i] == base)
-                return static_cast<int>(i);
-    // Prefix relation, shortest target first (あ -> あ2 style reverse too).
-    int best = -1;
-    for (std::size_t i = 0; i < targets.size(); ++i) {
-        const auto& target = targets[i];
-        if (target.empty())
-            continue;
-        const bool prefix = source.rfind(target, 0) == 0 ||
-                            target.rfind(source, 0) == 0;
-        if (prefix && (best < 0 || target.size() < targets[best].size()))
-            best = static_cast<int>(i);
-    }
-    return best;
 }
 int RetargetContentHeight(const RetargetDialogState* state) {
     return static_cast<int>(state->rows->size()) * kRetargetRowHeight + 8;
@@ -528,11 +505,18 @@ void PaintRetargetLabels(HWND panel, RetargetDialogState* state) {
         FillRect(memory, &client, brush);
         DeleteObject(brush);
         SetBkMode(memory, TRANSPARENT);
-        SetTextColor(memory, RGB(0xE8, 0xE8, 0xEA));
+        if (state->font)
+            SelectObject(memory, state->font);
         const bool english = state->app->EnglishUI() != 0;
-        int y = 8 - state->scroll;
+        int y = 6 - state->scroll;
         for (const auto& row : *state->rows) {
             if (y + kRetargetRowHeight >= 0 && y < client.bottom) {
+                // Unassigned （読み込まない） rows gray, assigned rows white.
+                const bool assigned =
+                    row.combo &&
+                    SendMessageW(row.combo, CB_GETCURSEL, 0, 0) > 0;
+                SetTextColor(memory, assigned ? RGB(0xFF, 0xFF, 0xFF)
+                                              : RGB(0x8A, 0x8A, 0x90));
                 wchar_t label[256] = {};
                 swprintf_s(label, L"%s %s  (%d keys, %u-%u)",
                            row.morph ? (english ? L"[morph]" : L"［モーフ］")
@@ -566,6 +550,28 @@ LRESULT CALLBACK RetargetPanelProc(HWND hwnd, UINT message, WPARAM wParam,
     if (!state)
         return DefWindowProcW(hwnd, message, wParam, lParam);
     switch (message) {
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORLISTBOX: {
+        // Combo closed part (STATIC) and drop-down list: dark ground;
+        // （読み込まない） gray, an assigned target white.
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        SetBkColor(dc, RGB(0x2B, 0x2B, 0x2E));
+        bool assigned = true;
+        if (message == WM_CTLCOLORSTATIC)
+            assigned = SendMessageW(reinterpret_cast<HWND>(lParam),
+                                    CB_GETCURSEL, 0, 0) > 0;
+        SetTextColor(dc, assigned ? RGB(0xFF, 0xFF, 0xFF)
+                                  : RGB(0x8A, 0x8A, 0x90));
+        if (!state->comboBrush)
+            state->comboBrush = CreateSolidBrush(RGB(0x2B, 0x2B, 0x2E));
+        return reinterpret_cast<LRESULT>(state->comboBrush);
+    }
+    case WM_COMMAND:
+        if (HIWORD(wParam) == CBN_SELCHANGE) {
+            InvalidateRect(hwnd, nullptr, FALSE); // label gray/white
+            InvalidateRect(reinterpret_cast<HWND>(lParam), nullptr, TRUE);
+        }
+        return 0;
     case WM_ERASEBKGND:
         return 1; // paint fills (double-buffered)
     case WM_PAINT:
@@ -614,6 +620,10 @@ LRESULT CALLBACK RetargetDialogProc(HWND hwnd, UINT message, WPARAM wParam,
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
         const HINSTANCE instance = create->hInstance;
         const bool english = state->app->EnglishUI() != 0;
+        state->font = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE,
+                                  FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                  CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                  DEFAULT_PITCH | FF_DONTCARE, L"MS PGothic");
         state->header = CreateWindowExW(
             0, L"STATIC",
             english ? L"Unmatched tracks: choose a target (replaces ALL its keys)"
@@ -666,7 +676,16 @@ LRESULT CALLBACK RetargetDialogProc(HWND hwnd, UINT message, WPARAM wParam,
             }
             SendMessageW(row.combo, CB_SETCURSEL,
                          static_cast<WPARAM>(row.suggested + 1), 0);
+            if (state->font)
+                SendMessageW(row.combo, WM_SETFONT,
+                             reinterpret_cast<WPARAM>(state->font), FALSE);
             y += kRetargetRowHeight;
+        }
+        if (state->font) {
+            for (HWND control :
+                 {state->header, state->okButton, state->cancelButton})
+                SendMessageW(control, WM_SETFONT,
+                             reinterpret_cast<WPARAM>(state->font), FALSE);
         }
         LayoutRetargetDialog(hwnd, state);
         return 0;
@@ -775,6 +794,10 @@ bool ShowRetargetDialog(MMDApp& app, std::vector<RetargetRow>& rows) {
     }
     EnableWindow(parent, TRUE);
     SetForegroundWindow(parent);
+    if (state.font)
+        DeleteObject(state.font);
+    if (state.comboBrush)
+        DeleteObject(state.comboBrush);
     return state.accepted;
 }
 bool ReadMotionRetarget(MMDApp& app, const wchar_t* path) {
@@ -822,9 +845,7 @@ bool ReadMotionRetarget(MMDApp& app, const wchar_t* path) {
         morphNames.emplace_back(model->morphs[i].name);
     std::vector<RetargetRow> rows;
     const auto collectRows = [&](bool morph, const auto& frames,
-                                 const mdl::NameIndex& index,
-                                 const std::vector<std::string>& targets,
-                                 auto nameOf) {
+                                 const mdl::NameIndex& index, auto nameOf) {
         std::map<std::string, RetargetRow> grouped;
         for (const auto& frame : frames) {
             const std::string name = nameOf(frame);
@@ -835,7 +856,7 @@ bool ReadMotionRetarget(MMDApp& app, const wchar_t* path) {
                 row.morph = morph;
                 row.source = name;
                 row.first = row.last = frame.frame;
-                row.suggested = SuggestTarget(name, targets);
+                row.suggested = -1; // default: （読み込まない）
             }
             ++row.count;
             row.first = std::min(row.first, frame.frame);
@@ -844,13 +865,13 @@ bool ReadMotionRetarget(MMDApp& app, const wchar_t* path) {
         for (auto& [name, row] : grouped)
             rows.push_back(std::move(row));
     };
-    collectRows(true, motion.morphs, morphIndex, morphNames,
+    collectRows(true, motion.morphs, morphIndex,
                 [](const vmd::MorphFrame& frame) {
                     char name[30] = {};
                     vmd::Header::CopyName(name, frame.name);
                     return std::string(name);
                 });
-    collectRows(false, motion.bones, boneIndex, boneNames,
+    collectRows(false, motion.bones, boneIndex,
                 [&](const vmd::BoneFrame& frame) {
                     char name[30] = {};
                     header.CopyBoneName(name, frame.name);
