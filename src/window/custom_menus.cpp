@@ -28,6 +28,8 @@
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
 #include "../model/bone_position.hpp"
+#include "key_action_buttons.hpp"
+#include "morph_window.hpp"
 
 namespace mikudancestudio {
 namespace {
@@ -1090,6 +1092,8 @@ void SetupCustomMenus(MMDApp* app) {
     AppendMenuW(newView, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(newView, MF_STRING | (g_cameraPipEnabled ? MF_CHECKED : MF_UNCHECKED),
                 MDS_CMD_TOGGLE_CAMERA_PIP, english ? L"Camera PiP" : L"カメラ小窓");
+    AppendMenuW(newView, MF_STRING, MDS_CMD_MORPH_WINDOW,
+                english ? L"Morph window" : L"表情モーフウィンドウ");
     g_viewMenu = newView;
     HMENU newPhysics = BuildMenuFromIds(items, kPhysicsIds, _countof(kPhysicsIds));
 
@@ -1192,7 +1196,7 @@ void SetupCustomMenus(MMDApp* app) {
         HWND button = CreateWindowExW(
             0, L"BUTTON", english ? L"Bones off" : L"ボーン無効",
             WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE,
-            0, 0, 56, 18, window,
+            0, 0, 68, 18, window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(panel::kBoneDisableButton)),
             static_cast<HINSTANCE>(app->HInstance()), nullptr);
         if (button) {
@@ -1205,21 +1209,64 @@ void SetupCustomMenus(MMDApp* app) {
         int id;
         const wchar_t* jp;
         const wchar_t* en;
+        const wchar_t* tipJp;
+        const wchar_t* tipEn;
     } kKeyButtons[] = {
-        {panel::kDeleteRedundantKeysButton, L"不要キー削除", L"Redundant"},
-        {panel::kThinKeysButton, L"キー間引き", L"Thin keys"},
+        {panel::kMorphWindowButton, L"モーフ窓", L"Morphs",
+         L"表情モーフウィンドウを開く（検索・グループ絞り込み・スライダー）",
+         L"Open the morph window (search, group filter, sliders)"},
+        {panel::kSelectAllKeysButton, L"全キー選択", L"All keys",
+         L"全てのキーを選択（モデル: ボーン/モーフ/表示、カメラモード: 全グローバルトラック）",
+         L"Select all keys (model: bone/morph/display; camera mode: all global tracks)"},
+        {panel::kSelectTargetKeysButton, L"対象全キー", L"Sel tracks",
+         L"選択中のボーン/モーフトラックの全キーを選択",
+         L"Select all keys of the selected bone/morph tracks"},
+        {panel::kPhysicsReleaseButton, L"物理解除", L"Phys off",
+         L"選択中の物理ボーンを現在フレームで物理OFF＋位置/回転ゼロでキー登録（Ctrl+Z可）",
+         L"Register physics OFF + zero pose at the current frame for selected physics bones"},
+        {panel::kPasteToTargetButton, L"対象へペースト", L"Paste to sel.",
+         L"コピーしたキーを選択中のボーン/モーフトラックへ貼り付け（現在フレーム基準）",
+         L"Paste copied keys onto the selected bone/morph tracks at the current frame"},
+        {panel::kExternalParentRecordButton, L"外部親1", L"Parent 1",
+         L"外部親を設定したいボーンを記録する",
+         L"Record the bone that should get an external parent"},
+        {panel::kExternalParentApplyButton, L"外部親2", L"Parent 2",
+         L"選択中のボーンを、記録したボーンの外部親にする",
+         L"Make the selected bone the external parent of the recorded bone"},
+        {panel::kDeleteRedundantKeysButton, L"不要キー削除", L"Redundant", nullptr, nullptr},
+        {panel::kThinKeysButton, L"キー間引き", L"Thin keys", nullptr, nullptr},
     };
+    // One shared tooltip control for the custom row.
+    static HWND tooltip = nullptr;
+    if (!tooltip) {
+        tooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+                                  WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT,
+                                  CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, window, nullptr,
+                                  static_cast<HINSTANCE>(app->HInstance()), nullptr);
+        if (tooltip)
+            SendMessageW(tooltip, TTM_SETMAXTIPWIDTH, 0, 360);
+    }
     for (const auto& spec : kKeyButtons) {
-        if (GetDlgItem(window, spec.id))
-            continue;
-        HWND button = CreateWindowExW(
-            0, L"BUTTON", english ? spec.en : spec.jp, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            0, 0, 68, 18, window,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(spec.id)),
-            static_cast<HINSTANCE>(app->HInstance()), nullptr);
-        if (button) {
-            if (HWND ref = GetDlgItem(window, panel::kCopyFramesButton))
-                SendMessageW(button, WM_SETFONT, SendMessageW(ref, WM_GETFONT, 0, 0), TRUE);
+        HWND button = GetDlgItem(window, spec.id);
+        if (!button) {
+            button = CreateWindowExW(
+                0, L"BUTTON", english ? spec.en : spec.jp,
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 76, 18, window,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(spec.id)),
+                static_cast<HINSTANCE>(app->HInstance()), nullptr);
+            if (button) {
+                if (HWND ref = GetDlgItem(window, panel::kCopyFramesButton))
+                    SendMessageW(button, WM_SETFONT, SendMessageW(ref, WM_GETFONT, 0, 0), TRUE);
+            }
+        }
+        if (button && tooltip && spec.tipJp) {
+            TOOLINFOW tool{};
+            tool.cbSize = sizeof(tool);
+            tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+            tool.hwnd = window;
+            tool.uId = reinterpret_cast<UINT_PTR>(button);
+            tool.lpszText = const_cast<wchar_t*>(english ? spec.tipEn : spec.tipJp);
+            SendMessageW(tooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
         }
     }
     EnumChildWindows(window, DarkenChild, 0);
@@ -1349,6 +1396,12 @@ void ReportDeletedKeys(MMDApp& app, int deleted, const wchar_t* title) {
 }
 
 bool HandleCustomMenuCommand(MMDApp* app, int id) {
+    if (HandleKeyActionButton(app, id))
+        return true;
+    if (id == panel::kMorphWindowButton || id == MDS_CMD_MORPH_WINDOW) {
+        OpenMorphWindow(app);
+        return true;
+    }
     if (id == panel::kBoneDisableButton) {
         LoadFreezeSettings(*app);
         SetBoneAnimationDisabled(!BoneAnimationDisabled());

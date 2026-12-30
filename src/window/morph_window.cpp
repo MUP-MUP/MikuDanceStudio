@@ -1,0 +1,756 @@
+// Modeless 表情モーフ window: search + morph panel-group filter
+// (眉/目/口/その他 = MorphPanel eyebrow/eye/mouth/other; system-panel
+// morphs such as the base morph are not listed) and one row per morph
+// with name, 0-1 slider, numeric value, key-register button and
+// previous/next-key jump buttons. Slider/numeric edits only preview
+// (morph value); a key is registered only from the 登録 button, exactly
+// like the main morph lanes. Rows are a reused pool sized to the
+// visible area, so models with hundreds of morphs stay cheap; a timer
+// poll follows model switches and frame/value changes.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include "morph_window.hpp"
+
+#include <Windows.h>
+#include <commctrl.h>
+#include <windowsx.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cwctype>
+#include <string>
+#include <vector>
+
+#include "mikudancestudio/mmd_app.hpp"
+#include "mikudancestudio/model.hpp"
+#include "mikudancestudio/panel_controls.hpp"
+#include "mikudancestudio/ported_funcs.hpp"
+#include "../model/selected_keys.hpp"
+
+namespace mikudancestudio {
+namespace {
+
+constexpr int kHeaderHeight = 66;
+constexpr int kRowHeight = 30;
+constexpr int kMargin = 8;
+constexpr int kSearchEditId = 1001;
+constexpr int kFirstCheckId = 1010; // + panel - 1
+constexpr int kScrollBarId = 1020;
+constexpr UINT_PTR kPollTimerId = 1;
+constexpr COLORREF kBg = RGB(0x2B, 0x2B, 0x2E);
+constexpr COLORREF kSurface = RGB(0x3A, 0x3A, 0x3E);
+constexpr COLORREF kText = RGB(0xE8, 0xE8, 0xEA);
+constexpr COLORREF kBorder = RGB(0x5A, 0x5A, 0x60);
+constexpr COLORREF kAccent = RGB(0x14, 0xB8, 0xA6);
+
+HWND g_window = nullptr;
+MMDApp* g_app = nullptr;
+HWND g_searchEdit = nullptr;
+HWND g_checks[4] = {};
+HWND g_countLabel = nullptr;
+HWND g_scrollBar = nullptr;
+HFONT g_font = nullptr; // borrowed from a main-window control
+bool g_groupEnabled[5] = {false, true, true, true, true}; // by MorphPanel
+std::wstring g_search;
+std::vector<int> g_filtered;
+int g_scroll = 0;
+bool g_updating = false;
+int g_draggingRow = -1;
+int g_focusedEditRow = -1;
+const mdl::ModelRecord* g_modelPtr = nullptr;
+int g_modelSlot = -1;
+std::uint32_t g_morphCount = 0;
+int g_frame = -1;
+RECT g_savedRect{};
+bool g_savedRectValid = false;
+
+struct Row {
+    HWND name = nullptr;
+    HWND slider = nullptr;
+    HWND edit = nullptr;
+    HWND reg = nullptr;
+    HWND prev = nullptr;
+    HWND next = nullptr;
+    int morph = -1;
+};
+std::vector<Row> g_rows;
+
+bool English() {
+    return g_app && g_app->EnglishUI() != 0;
+}
+
+mdl::ModelRecord* CurrentModel() {
+    return g_app ? g_app->SelectedModel() : nullptr;
+}
+
+std::wstring WideName(const char* text, std::size_t capacity) {
+    std::size_t length = 0;
+    while (length < capacity && text[length] != '\0')
+        ++length;
+    if (length == 0)
+        return {};
+    const int size = MultiByteToWideChar(932, 0, text, static_cast<int>(length), nullptr, 0);
+    if (size <= 0)
+        return {};
+    std::wstring wide(static_cast<std::size_t>(size), L'\0');
+    MultiByteToWideChar(932, 0, text, static_cast<int>(length), wide.data(), size);
+    return wide;
+}
+
+std::wstring MorphName(const mdl::MorphRecord& morph, bool english) {
+    const wchar_t* text = english ? morph.enText : morph.jpText;
+    if (text && text[0] != L'\0')
+        return text;
+    std::wstring name = WideName(english ? morph.nameEn : morph.name, sizeof(morph.name));
+    if (name.empty())
+        name = WideName(morph.name, sizeof(morph.name));
+    return name;
+}
+
+std::wstring Lower(std::wstring text) {
+    for (auto& ch : text)
+        ch = static_cast<wchar_t>(std::towlower(ch));
+    return text;
+}
+
+int VisibleRows() {
+    RECT client{};
+    GetClientRect(g_window, &client);
+    return std::max(1, (static_cast<int>(client.bottom) - kHeaderHeight - kMargin) / kRowHeight);
+}
+
+void SetControlText(HWND control, const std::wstring& text) {
+    wchar_t current[256] = {};
+    GetWindowTextW(control, current, static_cast<int>(_countof(current)));
+    if (text != current)
+        SetWindowTextW(control, text.c_str());
+}
+
+std::wstring FormatValue(float value) {
+    wchar_t text[32];
+    swprintf_s(text, L"%.3f", static_cast<double>(value));
+    return text;
+}
+
+void RefreshRows() {
+    auto* model = CurrentModel();
+    const int visible = VisibleRows();
+    g_scroll = std::clamp(g_scroll, 0, std::max(0, static_cast<int>(g_filtered.size()) - visible));
+    for (int i = 0; i < static_cast<int>(g_rows.size()); ++i) {
+        auto& row = g_rows[i];
+        const int index = g_scroll + i;
+        const bool show = model && model->morphs && i < visible &&
+                          index < static_cast<int>(g_filtered.size()) &&
+                          g_filtered[index] >= 0 &&
+                          static_cast<unsigned>(g_filtered[index]) < model->morphCount;
+        const int morph = show ? g_filtered[index] : -1;
+        row.morph = morph;
+        for (HWND control : {row.name, row.slider, row.edit, row.reg, row.prev, row.next})
+            if (IsWindowVisible(control) != (show ? TRUE : FALSE))
+                ShowWindow(control, show ? SW_SHOW : SW_HIDE);
+        if (!show)
+            continue;
+        const auto& record = model->morphs[morph];
+        SetControlText(row.name, MorphName(record, English()));
+        if (g_draggingRow != i) {
+            const int pos = static_cast<int>(
+                std::lround(std::clamp(record.value, 0.0f, 1.0f) * 1000.0f));
+            if (static_cast<int>(SendMessageW(row.slider, TBM_GETPOS, 0, 0)) != pos)
+                SendMessageW(row.slider, TBM_SETPOS, TRUE, pos);
+        }
+        if (g_focusedEditRow != i) {
+            g_updating = true;
+            SetControlText(row.edit, FormatValue(record.value));
+            g_updating = false;
+        }
+    }
+    if (g_scrollBar) {
+        SCROLLINFO info{};
+        info.cbSize = sizeof(info);
+        info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+        info.nMin = 0;
+        info.nMax = std::max(0, static_cast<int>(g_filtered.size()) - 1);
+        info.nPage = static_cast<UINT>(visible);
+        info.nPos = g_scroll;
+        SetScrollInfo(g_scrollBar, SB_CTL, &info, TRUE);
+    }
+}
+
+void RebuildFilter(bool resetScroll) {
+    if (resetScroll)
+        g_scroll = 0;
+    g_filtered.clear();
+    auto* model = CurrentModel();
+    std::uint32_t total = 0;
+    if (model && model->morphs) {
+        const std::wstring needle = Lower(g_search);
+        for (std::uint32_t i = 0; i < model->morphCount; ++i) {
+            const auto& morph = model->morphs[i];
+            const int panel = static_cast<int>(morph.panel);
+            if (panel < 1 || panel > 4)
+                continue;
+            ++total;
+            if (!g_groupEnabled[panel])
+                continue;
+            if (!needle.empty() &&
+                Lower(MorphName(morph, false)).find(needle) == std::wstring::npos &&
+                Lower(MorphName(morph, true)).find(needle) == std::wstring::npos)
+                continue;
+            g_filtered.push_back(static_cast<int>(i));
+        }
+    }
+    g_modelPtr = model;
+    g_modelSlot = g_app ? g_app->SelectedModelSlot() : -1;
+    g_morphCount = model ? model->morphCount : 0;
+    g_frame = g_app ? g_app->CurrentFrame() : -1;
+    if (g_countLabel) {
+        wchar_t text[64];
+        if (English())
+            swprintf_s(text, L"%d / %u shown", static_cast<int>(g_filtered.size()), total);
+        else
+            swprintf_s(text, L"%d / %u 件", static_cast<int>(g_filtered.size()), total);
+        SetControlText(g_countLabel, text);
+    }
+    if (g_window) {
+        std::wstring title = English() ? L"Morphs" : L"表情モーフ";
+        if (model) {
+            std::wstring name = WideName(English() ? model->nameEn : model->name,
+                                         sizeof(model->name));
+            if (name.empty())
+                name = WideName(model->name, sizeof(model->name));
+            if (!name.empty())
+                title += L" - " + name;
+        } else {
+            title += English() ? L" (no model)" : L"（モデルなし）";
+        }
+        SetControlText(g_window, title);
+    }
+    RefreshRows();
+}
+
+void SetScroll(int scroll) {
+    const int visible = VisibleRows();
+    const int clamped =
+        std::clamp(scroll, 0, std::max(0, static_cast<int>(g_filtered.size()) - visible));
+    if (clamped == g_scroll)
+        return;
+    // Row controls are reused for other morphs after scrolling; do not
+    // leave an edit focused on a row that now shows a different morph.
+    if (g_focusedEditRow >= 0)
+        SetFocus(g_window);
+    g_scroll = clamped;
+    RefreshRows();
+}
+
+void SelectMorphTrack(mdl::ModelRecord& model, int morph) {
+    if (!model.displayFrames)
+        return;
+    for (int i = 0; i < model.facialFrameCount; ++i)
+        model.displayFrames[i].selected = model.displayFrames[i].targetIndex == morph ? 1 : 0;
+    RebuildTimelineTrackPanel(g_app);
+    PanelPaint(g_app);
+    SelectionReeval(g_app);
+}
+
+void ApplyValue(int poolRow, float value) {
+    auto* model = CurrentModel();
+    if (!model || !model->morphs || poolRow < 0 || poolRow >= static_cast<int>(g_rows.size()))
+        return;
+    const int morph = g_rows[poolRow].morph;
+    if (morph < 0 || static_cast<unsigned>(morph) >= model->morphCount)
+        return;
+    value = std::clamp(value, 0.0f, 1.0f);
+    model->morphs[morph].value = value;
+    PostViewRefresh(g_app);
+    auto& row = g_rows[poolRow];
+    const int pos = static_cast<int>(std::lround(value * 1000.0f));
+    if (static_cast<int>(SendMessageW(row.slider, TBM_GETPOS, 0, 0)) != pos)
+        SendMessageW(row.slider, TBM_SETPOS, TRUE, pos);
+    if (g_focusedEditRow != poolRow) {
+        g_updating = true;
+        SetControlText(row.edit, FormatValue(value));
+        g_updating = false;
+    }
+}
+
+void RegisterRowKey(int poolRow) {
+    auto* model = CurrentModel();
+    if (!model || poolRow < 0 || poolRow >= static_cast<int>(g_rows.size()))
+        return;
+    const int morph = g_rows[poolRow].morph;
+    if (morph < 0 || static_cast<unsigned>(morph) >= model->morphCount)
+        return;
+    g_app->SceneModified() = 1;
+    mdl::ClearModelKeySelection(*model);
+    RegisterMorphKeyCurrent(model, morph, g_app->CurrentFrame());
+    g_app->LastRegisteredFrame() = std::max(g_app->LastRegisteredFrame(), model->maxFrame);
+    SelectMorphTrack(*model, morph);
+    RefreshRows();
+}
+
+void JumpRowKey(int poolRow, bool next) {
+    auto* model = CurrentModel();
+    if (!model || !model->morphKeys || poolRow < 0 ||
+        poolRow >= static_cast<int>(g_rows.size()))
+        return;
+    const int morph = g_rows[poolRow].morph;
+    if (morph < 0 || static_cast<unsigned>(morph) >= model->morphCount)
+        return;
+    const auto current = static_cast<std::uint32_t>(std::max(g_app->CurrentFrame(), 0));
+    std::uint32_t target = 0;
+    bool found = false;
+    std::uint32_t index = static_cast<std::uint32_t>(morph);
+    for (std::size_t steps = 0; steps < mdl::kMorphKeyCapacity; ++steps) {
+        const std::uint32_t frame = model->morphKeys[index].frame;
+        if (next && frame > current && (!found || frame < target)) {
+            target = frame;
+            found = true;
+        }
+        if (!next && frame < current && (!found || frame > target)) {
+            target = frame;
+            found = true;
+        }
+        const std::uint32_t link = model->morphKeys[index].next;
+        if (link == 0 || link >= mdl::kMorphKeyCapacity)
+            break;
+        index = link;
+    }
+    if (!found)
+        return;
+    g_app->CurrentFrame() = static_cast<int>(target);
+    char text[16];
+    sprintf_s(text, "%d", g_app->CurrentFrame());
+    SetDlgItemTextA(g_app->MainWindow(), panel::kCurrentFrameEdit, text);
+    RefreshAfterFrameApply(g_app);
+    PostViewRefresh(g_app);
+    SelectMorphTrack(*model, morph);
+    g_frame = g_app->CurrentFrame();
+    RefreshRows();
+}
+
+// Dark button/checkbox painter + mouse-wheel forwarding for every
+// control in the window (wheel over a row scrolls the list instead of
+// nudging the slider under the cursor).
+LRESULT CALLBACK ControlSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+                                     UINT_PTR, DWORD_PTR) {
+    if (msg == WM_MOUSEWHEEL && g_window) {
+        SendMessageW(g_window, WM_MOUSEWHEEL, wParam, lParam);
+        return 0;
+    }
+    if (msg == WM_KEYDOWN && (wParam == VK_RETURN || wParam == VK_ESCAPE)) {
+        wchar_t className[32] = {};
+        GetClassNameW(hwnd, className, static_cast<int>(_countof(className)));
+        if (_wcsicmp(className, L"EDIT") == 0) {
+            if (wParam == VK_ESCAPE && hwnd == g_searchEdit)
+                SetWindowTextW(hwnd, L"");
+            SetFocus(g_window);
+            return 0;
+        }
+    }
+    if (msg != WM_PAINT && msg != WM_ERASEBKGND)
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+    wchar_t className[32] = {};
+    GetClassNameW(hwnd, className, static_cast<int>(_countof(className)));
+    if (_wcsicmp(className, L"BUTTON") != 0)
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+    if (msg == WM_ERASEBKGND)
+        return 1;
+
+    PAINTSTRUCT paint{};
+    HDC dc = BeginPaint(hwnd, &paint);
+    RECT rect{};
+    GetClientRect(hwnd, &rect);
+    const LONG style = GetWindowLongW(hwnd, GWL_STYLE);
+    const LONG type = style & BS_TYPEMASK;
+    const bool enabled = IsWindowEnabled(hwnd) != FALSE;
+    const bool pressed = (SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED) != 0;
+    const bool checked = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    wchar_t text[128] = {};
+    GetWindowTextW(hwnd, text, static_cast<int>(_countof(text)));
+    HFONT font = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
+    HGDIOBJ oldFont = font ? SelectObject(dc, font) : nullptr;
+    SetBkMode(dc, TRANSPARENT);
+    const auto fill = [&](const RECT& area, COLORREF color) {
+        HBRUSH brush = CreateSolidBrush(color);
+        FillRect(dc, &area, brush);
+        DeleteObject(brush);
+    };
+    const auto frame = [&](const RECT& area, COLORREF color) {
+        HPEN pen = CreatePen(PS_SOLID, 1, color);
+        HGDIOBJ oldPen = SelectObject(dc, pen);
+        HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Rectangle(dc, area.left, area.top, area.right, area.bottom);
+        SelectObject(dc, oldBrush);
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+    };
+    if (type == BS_CHECKBOX || type == BS_AUTOCHECKBOX) {
+        fill(rect, kBg);
+        const int box = 13;
+        const int top = rect.top + ((rect.bottom - rect.top) - box) / 2;
+        RECT boxRect{rect.left + 1, top, rect.left + 1 + box, top + box};
+        fill(boxRect, checked ? kAccent : kSurface);
+        frame(boxRect, kBorder);
+        if (checked) {
+            SetTextColor(dc, RGB(0xFF, 0xFF, 0xFF));
+            DrawTextW(dc, L"✓", -1, &boxRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        SetTextColor(dc, enabled ? kText : RGB(0x77, 0x77, 0x7C));
+        RECT textRect{rect.left + box + 5, rect.top, rect.right, rect.bottom};
+        DrawTextW(dc, text, -1, &textRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    } else {
+        fill(rect, pressed ? kBg : kSurface);
+        frame(rect, GetFocus() == hwnd ? kAccent : kBorder);
+        SetTextColor(dc, enabled ? kText : RGB(0x77, 0x77, 0x7C));
+        RECT textRect = rect;
+        if (pressed)
+            OffsetRect(&textRect, 1, 1);
+        DrawTextW(dc, text, -1, &textRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (oldFont)
+        SelectObject(dc, oldFont);
+    EndPaint(hwnd, &paint);
+    return 0;
+}
+
+HWND MakeControl(const wchar_t* className, const wchar_t* text, DWORD style, DWORD exStyle,
+                 int id) {
+    HWND control = CreateWindowExW(exStyle, className, text, WS_CHILD | WS_VISIBLE | style, 0, 0,
+                                   10, 10, g_window,
+                                   reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                                   static_cast<HINSTANCE>(g_app->HInstance()), nullptr);
+    if (control) {
+        if (g_font)
+            SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
+        SetWindowSubclass(control, ControlSubclassProc, 0x4D4F, 0);
+    }
+    return control;
+}
+
+void EnsureRows(int count) {
+    while (static_cast<int>(g_rows.size()) < count) {
+        const int i = static_cast<int>(g_rows.size());
+        const int base = 3000 + i * 10;
+        Row row;
+        row.name = MakeControl(L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, base);
+        row.slider = MakeControl(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 0,
+                                 base + 1);
+        SendMessageW(row.slider, TBM_SETRANGE, TRUE, MAKELONG(0, 1000));
+        SendMessageW(row.slider, TBM_SETPAGESIZE, 0, 100);
+        SendMessageW(row.slider, TBM_SETLINESIZE, 0, 10);
+        row.edit = MakeControl(L"EDIT", L"0.000", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE,
+                               base + 2);
+        row.reg = MakeControl(L"BUTTON", English() ? L"Key" : L"登録",
+                              BS_PUSHBUTTON | WS_TABSTOP, 0, base + 3);
+        row.prev = MakeControl(L"BUTTON", L"＜", BS_PUSHBUTTON | WS_TABSTOP, 0, base + 4);
+        row.next = MakeControl(L"BUTTON", L"＞", BS_PUSHBUTTON | WS_TABSTOP, 0, base + 5);
+        g_rows.push_back(row);
+    }
+}
+
+void Layout() {
+    if (!g_window)
+        return;
+    RECT client{};
+    GetClientRect(g_window, &client);
+    const int width = static_cast<int>(client.right);
+    const int height = static_cast<int>(client.bottom);
+    const auto move = [](HWND control, int x, int y, int w, int h) {
+        if (control)
+            MoveWindow(control, x, y, std::max(w, 0), std::max(h, 0), TRUE);
+    };
+    // Header: search row, then group checkboxes.
+    move(GetDlgItem(g_window, 1000), kMargin, 10, 44, 20);
+    move(g_searchEdit, kMargin + 46, 8, width - kMargin * 2 - 46, 24);
+    static constexpr int kCheckWidths[4] = {52, 52, 52, 76};
+    int x = kMargin;
+    for (int i = 0; i < 4; ++i) {
+        move(g_checks[i], x, 40, kCheckWidths[i], 20);
+        x += kCheckWidths[i] + 6;
+    }
+    move(g_countLabel, x + 4, 40, 140, 20);
+    move(g_scrollBar, width - 18, kHeaderHeight, 18, height - kHeaderHeight);
+
+    const int visible = VisibleRows();
+    EnsureRows(visible);
+    const int right = width - 18 - kMargin; // left of the scrollbar
+    const int nextX = right - 28;
+    const int prevX = nextX - 32;
+    const int regX = prevX - 48;
+    const int editX = regX - 60;
+    const int sliderX = kMargin + 154;
+    for (int i = 0; i < static_cast<int>(g_rows.size()); ++i) {
+        const int y = kHeaderHeight + i * kRowHeight + 3;
+        auto& row = g_rows[i];
+        move(row.name, kMargin, y, 150, 24);
+        move(row.slider, sliderX, y, editX - 6 - sliderX, 24);
+        move(row.edit, editX, y + 1, 56, 22);
+        move(row.reg, regX, y + 1, 44, 22);
+        move(row.prev, prevX, y + 1, 28, 22);
+        move(row.next, nextX, y + 1, 28, 22);
+    }
+    RefreshRows();
+}
+
+void Poll() {
+    auto* model = CurrentModel();
+    const int slot = g_app ? g_app->SelectedModelSlot() : -1;
+    if (model != g_modelPtr || slot != g_modelSlot ||
+        (model ? model->morphCount : 0) != g_morphCount) {
+        RebuildFilter(true);
+        return;
+    }
+    // Frame moves and external value edits (main morph lanes, playback)
+    // show up here; RefreshRows skips the row being dragged/edited.
+    g_frame = g_app ? g_app->CurrentFrame() : -1;
+    RefreshRows();
+}
+
+LRESULT CALLBACK MorphWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+    case WM_CREATE: {
+        g_window = hwnd;
+        if (HWND ref = GetDlgItem(g_app->MainWindow(), panel::kCopyFramesButton))
+            g_font = reinterpret_cast<HFONT>(SendMessageW(ref, WM_GETFONT, 0, 0));
+        MakeControl(L"STATIC", English() ? L"Search" : L"検索", SS_LEFT | SS_CENTERIMAGE, 0, 1000);
+        g_searchEdit = MakeControl(L"EDIT", g_search.c_str(), ES_AUTOHSCROLL | WS_TABSTOP,
+                                   WS_EX_CLIENTEDGE, kSearchEditId);
+        SendMessageW(g_searchEdit, EM_SETCUEBANNER, TRUE,
+                     reinterpret_cast<LPARAM>(English() ? L"Search morphs" : L"モーフ名で検索"));
+        static constexpr const wchar_t* kGroupJp[4] = {L"眉", L"目", L"口", L"その他"};
+        static constexpr const wchar_t* kGroupEn[4] = {L"Brow", L"Eye", L"Mouth", L"Other"};
+        for (int i = 0; i < 4; ++i) {
+            g_checks[i] = MakeControl(L"BUTTON", English() ? kGroupEn[i] : kGroupJp[i],
+                                      BS_AUTOCHECKBOX | WS_TABSTOP, 0, kFirstCheckId + i);
+            SendMessageW(g_checks[i], BM_SETCHECK,
+                         g_groupEnabled[i + 1] ? BST_CHECKED : BST_UNCHECKED, 0);
+        }
+        g_countLabel = MakeControl(L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE, 0, 1014);
+        g_scrollBar = MakeControl(L"SCROLLBAR", L"", SBS_VERT, 0, kScrollBarId);
+        SetTimer(hwnd, kPollTimerId, 200, nullptr);
+        Layout();
+        RebuildFilter(true);
+        SetFocus(g_searchEdit);
+        return 0;
+    }
+    case WM_SIZE:
+        Layout();
+        return 0;
+    case WM_TIMER:
+        if (wParam == kPollTimerId)
+            Poll();
+        return 0;
+    case WM_COMMAND: {
+        const int id = LOWORD(wParam);
+        const int notification = HIWORD(wParam);
+        if (id == kSearchEditId && notification == EN_CHANGE && !g_updating && g_searchEdit) {
+            wchar_t text[256] = {};
+            GetWindowTextW(g_searchEdit, text, static_cast<int>(_countof(text)));
+            g_search = text;
+            RebuildFilter(true);
+            return 0;
+        }
+        if (id >= kFirstCheckId && id < kFirstCheckId + 4 && notification == BN_CLICKED) {
+            g_groupEnabled[id - kFirstCheckId + 1] =
+                SendMessageW(g_checks[id - kFirstCheckId], BM_GETCHECK, 0, 0) == BST_CHECKED;
+            RebuildFilter(true);
+            return 0;
+        }
+        if (id >= 3000) {
+            const int poolRow = (id - 3000) / 10;
+            const int kind = (id - 3000) % 10;
+            if (poolRow < static_cast<int>(g_rows.size())) {
+                if (kind == 2 && notification == EN_SETFOCUS)
+                    g_focusedEditRow = poolRow;
+                else if (kind == 2 && notification == EN_KILLFOCUS) {
+                    if (g_focusedEditRow == poolRow)
+                        g_focusedEditRow = -1;
+                    RefreshRows(); // reformat the value just typed
+                } else if (kind == 2 && notification == EN_CHANGE && !g_updating) {
+                    wchar_t text[64] = {};
+                    GetWindowTextW(g_rows[poolRow].edit, text,
+                                   static_cast<int>(_countof(text)));
+                    wchar_t* end = nullptr;
+                    const double value = std::wcstod(text, &end);
+                    if (end != text)
+                        ApplyValue(poolRow, static_cast<float>(value));
+                } else if (kind == 3 && notification == BN_CLICKED)
+                    RegisterRowKey(poolRow);
+                else if (kind == 4 && notification == BN_CLICKED)
+                    JumpRowKey(poolRow, false);
+                else if (kind == 5 && notification == BN_CLICKED)
+                    JumpRowKey(poolRow, true);
+            }
+            return 0;
+        }
+        return 0;
+    }
+    case WM_HSCROLL: {
+        const HWND control = reinterpret_cast<HWND>(lParam);
+        for (int i = 0; i < static_cast<int>(g_rows.size()); ++i) {
+            if (g_rows[i].slider != control)
+                continue;
+            const int code = LOWORD(wParam);
+            if (code == TB_THUMBTRACK || code == TB_THUMBPOSITION)
+                g_draggingRow = i;
+            const int pos = static_cast<int>(SendMessageW(control, TBM_GETPOS, 0, 0));
+            ApplyValue(i, pos / 1000.0f);
+            if (code == TB_ENDTRACK) {
+                g_draggingRow = -1;
+                if (auto* model = CurrentModel(); model && g_rows[i].morph >= 0)
+                    SelectMorphTrack(*model, g_rows[i].morph);
+                RefreshRows();
+            }
+            return 0;
+        }
+        return 0;
+    }
+    case WM_VSCROLL: {
+        const int visible = VisibleRows();
+        int scroll = g_scroll;
+        switch (LOWORD(wParam)) {
+        case SB_LINEUP: scroll -= 1; break;
+        case SB_LINEDOWN: scroll += 1; break;
+        case SB_PAGEUP: scroll -= visible; break;
+        case SB_PAGEDOWN: scroll += visible; break;
+        case SB_THUMBTRACK:
+        case SB_THUMBPOSITION: {
+            SCROLLINFO info{};
+            info.cbSize = sizeof(info);
+            info.fMask = SIF_TRACKPOS;
+            GetScrollInfo(g_scrollBar, SB_CTL, &info);
+            scroll = info.nTrackPos;
+            break;
+        }
+        case SB_TOP: scroll = 0; break;
+        case SB_BOTTOM: scroll = static_cast<int>(g_filtered.size()); break;
+        default: return 0;
+        }
+        SetScroll(scroll);
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+        SetScroll(g_scroll - (delta / WHEEL_DELTA) * 3);
+        return 0;
+    }
+    case WM_NOTIFY: {
+        auto* header = reinterpret_cast<NMHDR*>(lParam);
+        if (header && header->code == NM_CUSTOMDRAW) {
+            auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(lParam);
+            if (draw->dwDrawStage == CDDS_PREPAINT)
+                return CDRF_NOTIFYITEMDRAW;
+            if (draw->dwDrawStage == CDDS_ITEMPREPAINT &&
+                (draw->dwItemSpec == TBCD_CHANNEL || draw->dwItemSpec == TBCD_THUMB)) {
+                HBRUSH brush = CreateSolidBrush(draw->dwItemSpec == TBCD_THUMB ? kAccent : kSurface);
+                FillRect(draw->hdc, &draw->rc, brush);
+                DeleteObject(brush);
+                return CDRF_SKIPDEFAULT;
+            }
+            if (draw->dwDrawStage == CDDS_ITEMPREPAINT && draw->dwItemSpec == TBCD_TICS)
+                return CDRF_SKIPDEFAULT;
+        }
+        return 0;
+    }
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN: {
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        SetTextColor(dc, kText);
+        SetBkColor(dc, kBg);
+        static HBRUSH brush = CreateSolidBrush(kBg);
+        return reinterpret_cast<LRESULT>(brush);
+    }
+    case WM_CTLCOLOREDIT: {
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        SetTextColor(dc, kText);
+        SetBkColor(dc, kSurface);
+        static HBRUSH brush = CreateSolidBrush(kSurface);
+        return reinterpret_cast<LRESULT>(brush);
+    }
+    case WM_ERASEBKGND: {
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        HBRUSH brush = CreateSolidBrush(kBg);
+        FillRect(reinterpret_cast<HDC>(wParam), &client, brush);
+        DeleteObject(brush);
+        return 1;
+    }
+    case WM_GETMINMAXINFO: {
+        auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
+        info->ptMinTrackSize = {540, 320};
+        return 0;
+    }
+    case WM_CLOSE:
+        GetWindowRect(hwnd, &g_savedRect);
+        g_savedRectValid = true;
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        KillTimer(hwnd, kPollTimerId);
+        g_window = nullptr;
+        g_searchEdit = nullptr;
+        g_countLabel = nullptr;
+        g_scrollBar = nullptr;
+        for (auto& check : g_checks)
+            check = nullptr;
+        g_rows.clear();
+        g_draggingRow = -1;
+        g_focusedEditRow = -1;
+        return 0;
+    default:
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+}
+
+} // namespace
+
+void OpenMorphWindow(MMDApp* app) {
+    if (!app)
+        return;
+    g_app = app;
+    if (g_window && IsWindow(g_window)) {
+        ShowWindow(g_window, SW_SHOW);
+        SetForegroundWindow(g_window);
+        RebuildFilter(false);
+        return;
+    }
+    static bool registered = false;
+    const HINSTANCE instance = static_cast<HINSTANCE>(app->HInstance());
+    if (!registered) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = MorphWindowProc;
+        wc.hInstance = instance;
+        wc.lpszClassName = L"MdsMorphWindow";
+        wc.hbrBackground = CreateSolidBrush(kBg);
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(IDC_ARROW));
+        if (!RegisterClassW(&wc))
+            return;
+        registered = true;
+    }
+    int x = CW_USEDEFAULT, y = CW_USEDEFAULT, width = 660, height = 580;
+    if (g_savedRectValid) {
+        x = g_savedRect.left;
+        y = g_savedRect.top;
+        width = g_savedRect.right - g_savedRect.left;
+        height = g_savedRect.bottom - g_savedRect.top;
+    } else {
+        RECT main{};
+        if (GetWindowRect(app->MainWindow(), &main)) {
+            x = main.left + 80;
+            y = main.top + 80;
+        }
+    }
+    HWND window = CreateWindowExW(0, L"MdsMorphWindow", English() ? L"Morphs" : L"表情モーフ",
+                                  WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, width, height,
+                                  app->MainWindow(), nullptr, instance, nullptr);
+    if (!window)
+        return;
+    ShowWindow(window, SW_SHOW);
+    SetForegroundWindow(window);
+}
+
+} // namespace mikudancestudio

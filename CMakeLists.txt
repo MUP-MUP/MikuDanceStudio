@@ -148,6 +148,8 @@ add_library(mikudancestudio_core STATIC
     src/io/vmd_save.cpp
     src/io/alembic_export.cpp
     src/window/custom_menus.cpp
+    src/window/key_action_buttons.cpp
+    src/window/morph_window.cpp
     src/script/lua_script.cpp
     src/io/pmm_project.cpp
     src/io/pmm_scene.cpp

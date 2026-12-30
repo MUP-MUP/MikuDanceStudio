@@ -49,10 +49,30 @@ void LayoutTimelineControls(HWND hwnd, int side, int bottom) {
     MoveCtrl(hwnd, panel::kRegisterScopeCombo, center - 118 + copyShift, bottom - 193, 100, 400);
     MoveCtrl(hwnd, panel::kSelectRangeButton, center - 4 + copyShift, bottom - 181, 60, 18);
     MoveCtrl(hwnd, panel::kExpandShrinkButton, center + 60 + copyShift, bottom - 181, 60, 18);
-    const int boneDisableX = std::max(center + 128 + copyShift + 144, side - 27 - 56);
-    MoveCtrl(hwnd, panel::kBoneDisableButton, boneDisableX, bottom - 224, 56, 18);
-    MoveCtrl(hwnd, panel::kThinKeysButton, boneDisableX - 72, bottom - 224, 68, 18);
-    MoveCtrl(hwnd, panel::kDeleteRedundantKeysButton, boneDisableX - 144, bottom - 224, 68, 18);
+    // Custom buttons, right-anchored in the same row. Widths are a
+    // little wider than the original three so the longer labels fit.
+    const struct {
+        int id;
+        int width;
+    } kCustomButtons[] = {
+        {panel::kMorphWindowButton, 64},          // モーフ窓
+        {panel::kSelectAllKeysButton, 76},        // 全キー選択
+        {panel::kSelectTargetKeysButton, 76},     // 対象全キー
+        {panel::kPhysicsReleaseButton, 68},       // 物理解除
+        {panel::kPasteToTargetButton, 92},        // 対象へペースト
+        {panel::kExternalParentRecordButton, 64}, // 外部親1
+        {panel::kExternalParentApplyButton, 64},  // 外部親2
+        {panel::kDeleteRedundantKeysButton, 80},  // 不要キー削除
+        {panel::kThinKeysButton, 76},             // キー間引き
+        {panel::kBoneDisableButton, 68},          // ボーン無効
+    };
+    int customRight = side - 27;
+    for (int i = static_cast<int>(sizeof(kCustomButtons) / sizeof(kCustomButtons[0])) - 1; i >= 0; --i) {
+        customRight -= kCustomButtons[i].width;
+        MoveCtrl(hwnd, kCustomButtons[i].id, customRight, bottom - 224,
+                 kCustomButtons[i].width, 18);
+        customRight -= 4;
+    }
 }
 
 void LayoutModelAndCameraControls(HWND hwnd, int bottom) {
