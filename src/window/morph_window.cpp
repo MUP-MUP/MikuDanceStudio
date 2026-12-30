@@ -551,8 +551,14 @@ void Poll() {
             if (origin.x != rect.left || origin.y != rect.top ||
                 current.right - current.left != rect.right - rect.left ||
                 current.bottom - current.top != rect.bottom - rect.top)
+            {
                 MoveWindow(g_window, rect.left, rect.top, rect.right - rect.left,
                            rect.bottom - rect.top, TRUE);
+                SetWindowPos(g_window, HWND_TOP, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                RedrawWindow(g_window, nullptr, nullptr,
+                             RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+            }
         }
     }
     auto* model = CurrentModel();
@@ -798,7 +804,8 @@ void OpenMorphWindow(MMDApp* app) {
     if (g_docked && DockRect(dock)) {
         g_isChild = true;
         HWND window = CreateWindowExW(0, L"MdsMorphWindow", L"",
-                                      WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_BORDER,
+                                      WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN |
+                                          WS_CLIPSIBLINGS | WS_BORDER,
                                       dock.left, dock.top, dock.right - dock.left,
                                       dock.bottom - dock.top, app->MainWindow(), nullptr,
                                       instance, nullptr);
@@ -807,6 +814,13 @@ void OpenMorphWindow(MMDApp* app) {
             return;
         }
         ShowWindow(window, SW_SHOW);
+        // Above every main-window control, and paint now: the next
+        // Present/WM_PAINT no longer covers the dock rectangle, but
+        // whatever was drawn there before must not linger.
+        SetWindowPos(window, HWND_TOP, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        RedrawWindow(window, nullptr, nullptr,
+                     RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
         return;
     }
     g_isChild = false;
@@ -830,6 +844,20 @@ void OpenMorphWindow(MMDApp* app) {
         return;
     ShowWindow(window, SW_SHOW);
     SetForegroundWindow(window);
+}
+
+bool MorphDockedRect(RECT& rect) {
+    if (!g_isChild || !g_window || !IsWindow(g_window) || !IsWindowVisible(g_window) ||
+        !g_app || !g_app->MainWindow())
+        return false;
+    RECT windowRect{};
+    if (!GetWindowRect(g_window, &windowRect))
+        return false;
+    POINT origin{windowRect.left, windowRect.top};
+    ScreenToClient(g_app->MainWindow(), &origin);
+    rect = {origin.x, origin.y, origin.x + (windowRect.right - windowRect.left),
+            origin.y + (windowRect.bottom - windowRect.top)};
+    return rect.right > rect.left && rect.bottom > rect.top;
 }
 
 bool MorphWindowDocked(MMDApp& app) {

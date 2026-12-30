@@ -17,6 +17,7 @@
 #include "pump_input.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
 #include "frame_state_dump.hpp"
+#include "../window/morph_window.hpp"
 
 #ifdef MIKUDANCESTUDIO_DIAG
 #include "frame_capture_diagnostics.hpp"
@@ -58,6 +59,19 @@ HRESULT PresentFrame(MMDApp& app, IDirect3DDevice9* device) {
             area.left = client.left;
             area.right = client.right;
         }
+    }
+    // The docked morph panel is a child window in the right black bar.
+    // Present blits directly to the main window and ignores child
+    // clipping, so the full-client-width present used for black-bar
+    // PiP erased the panel every frame (only its scrollbar, repainted
+    // by the panel's poll timer, flickered through). Never present
+    // over the dock rectangle: a left-bar PiP + viewport still fits in
+    // the truncated width; a right-bar PiP is under the dock anyway.
+    if (!app.RecordingWindow() && window == app.MainWindow()) {
+        RECT dock{};
+        if (MorphDockedRect(dock) && area.right > dock.left && area.left < dock.right &&
+            area.bottom > dock.top && area.top < dock.bottom)
+            area.right = dock.left;
     }
     if (app.RecordingWindow()) {
         area = {0, 0, app.RenderWidth(), app.RenderHeight()};

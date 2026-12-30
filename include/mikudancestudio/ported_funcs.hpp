@@ -162,10 +162,21 @@ void ExportAlembic(MMDApp* app);
 void SetupCustomMenus(MMDApp* app);
 bool HandleCustomMenuCommand(MMDApp* app, int id);
 void SyncCustomMenuChecks(MMDApp* app);
+// Dark owner-draw menus: convert every item of the main menu bar (and
+// its popups) to MFT_OWNERDRAW with charcoal/teal painting. Call again
+// after rebuilding a dynamic submenu (recent projects/models/scripts)
+// so the new items are converted too. The WM_MEASUREITEM/WM_DRAWITEM
+// handlers return false for non-menu items.
+void DarkenMenus(MMDApp* app);
+bool HandleDarkMenuMeasureItem(void* measureItemStruct);
+bool HandleDarkMenuDrawItem(void* drawItemStruct);
 // Camera PiP (表示 > カメラ小窓): toggle state lives in custom_menus.cpp.
 bool CameraPipEnabled();
-// PiP placement: 0=右下 1=左下 2=右上 3=左上 4=右黒帯 5=左黒帯; size % of viewport width.
+// PiP placement: 0=右下 1=左下 2=右上 3=左上 4=右黒帯下 5=左黒帯下
+// 6=左黒帯上 7=左黒帯中 8=右黒帯上 9=右黒帯中 (default 5=左黒帯・下).
 int CameraPipPosition();
+// PiP size: % of viewport width, or 0 = fit the full black-bar width
+// when placed in a black bar (the default).
 int CameraPipSizePercent();
 // Preview-only bone-animation freeze (ボーン無効 button). Not saved to PMM.
 bool BoneAnimationDisabled();

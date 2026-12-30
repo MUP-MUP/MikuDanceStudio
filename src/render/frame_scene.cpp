@@ -272,16 +272,23 @@ void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
         mainViewport.Height < 240)
         return;
     // Same aspect as the main viewport (= render aspect), so the existing
-    // projection aspect stays correct for the PiP.
-    DWORD pipWidth = mainViewport.Width * static_cast<DWORD>(CameraPipSizePercent()) / 100;
-    if (pipWidth < 160)
-        pipWidth = 160;
-    if (pipWidth > 960)
-        pipWidth = 960;
+    // projection aspect stays correct for the PiP. Size 0 = fit the
+    // full black-bar width (resolved in the placement switch below;
+    // outside a black bar it falls back to 25%).
+    const int sizePercent = CameraPipSizePercent();
+    const bool fitBarWidth = sizePercent == 0;
+    DWORD pipWidth = mainViewport.Width *
+                     static_cast<DWORD>(fitBarWidth ? 25 : sizePercent) / 100;
+    if (!fitBarWidth) {
+        if (pipWidth < 160)
+            pipWidth = 160;
+        if (pipWidth > 960)
+            pipWidth = 960;
+    }
     DWORD pipHeight = pipWidth * mainViewport.Height / mainViewport.Width;
     constexpr DWORD kMargin = 12;
     constexpr DWORD kBorder = 2;
-    if (pipHeight + kMargin + kBorder * 2 >= mainViewport.Height)
+    if (!fitBarWidth && pipHeight + kMargin + kBorder * 2 >= mainViewport.Height)
         return;
     // Placement (オプション > カメラ小窓). Black-bar positions use the
     // letterbox area beside the aspect-fitted viewport; when the bar is
@@ -317,7 +324,12 @@ void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
         const int barRight = rightBar ? client.right : viewLeft;
         const int barWidth = barRight - barLeft;
         if (barWidth >= 168) {
-            if (static_cast<int>(pipWidth) > barWidth - 8) {
+            if (fitBarWidth) {
+                // Full black-bar width including the teal border;
+                // height follows the render aspect.
+                pipWidth = static_cast<DWORD>(barWidth) - kBorder * 2;
+                pipHeight = pipWidth * mainViewport.Height / mainViewport.Width;
+            } else if (static_cast<int>(pipWidth) > barWidth - 8) {
                 pipWidth = static_cast<DWORD>(barWidth - 8);
                 pipHeight = pipWidth * mainViewport.Height / mainViewport.Width;
             }
@@ -336,6 +348,19 @@ void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
     }
     default: // 右下
         break;
+    }
+    // A very wide bar (fit-width) can make the PiP taller than the
+    // viewport; scale it down to fit the height instead of dropping it.
+    if (pipHeight + kBorder * 2 > mainViewport.Height) {
+        pipHeight = mainViewport.Height - kBorder * 2;
+        pipWidth = pipHeight * mainViewport.Width / mainViewport.Height;
+        pipY = viewTop + static_cast<int>(kBorder);
+        if (CameraPipPosition() >= 4) {
+            const bool rightBar = CameraPipPosition() == 4 || CameraPipPosition() >= 8;
+            const int barLeft = rightBar ? viewRight : client.left;
+            const int barRight = rightBar ? client.right : viewLeft;
+            pipX = barLeft + (barRight - barLeft - static_cast<int>(pipWidth)) / 2;
+        }
     }
     if (pipX < static_cast<int>(kBorder))
         pipX = static_cast<int>(kBorder);

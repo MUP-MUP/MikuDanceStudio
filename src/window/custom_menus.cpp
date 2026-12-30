@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -38,8 +39,8 @@ HMENU g_scriptMenu = nullptr;
 HMENU g_optionsMenu = nullptr;
 HMENU g_viewMenu = nullptr; // 表示 (rebuilt below; hosts カメラ小窓)
 bool g_cameraPipEnabled = false; // in-memory only (prototype)
-int g_pipPosition = 7; // 0=右下 1=左下 2=右上 3=左上 4=右黒帯下 5=左黒帯下 6=左黒帯上 7=左黒帯中 8=右黒帯上 9=右黒帯中 (default 左黒帯中)
-int g_pipSizePercent = 25;
+int g_pipPosition = 5; // 0=右下 1=左下 2=右上 3=左上 4=右黒帯下 5=左黒帯下 6=左黒帯上 7=左黒帯中 8=右黒帯上 9=右黒帯中 (default 左黒帯・下)
+int g_pipSizePercent = 0; // 0 = 黒帯幅に合わせる (default), else % of viewport width
 bool g_pipLoaded = false;
 HMENU g_oldMenuCopy = nullptr; // オプション > 旧メニュー (copies live under it)
 std::vector<HMENU> g_originalSubmenus; // parallel to copies under g_oldMenuCopy
@@ -78,28 +79,43 @@ void SaveBgMode(MMDApp& app) {
     }
 }
 
+void SavePipSettings(MMDApp& app) {
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, DataPath(app, L"pip.txt").c_str(), L"wt") == 0 && stream) {
+        // Third field is the settings version (2 = 左黒帯・下 +
+        // 黒帯幅 default). Pre-version files have only two fields.
+        fprintf(stream, "%d %d 2\n", g_pipPosition, g_pipSizePercent);
+        fclose(stream);
+    }
+}
+
 void LoadPipSettings(MMDApp& app) {
     if (g_pipLoaded)
         return;
     g_pipLoaded = true;
     FILE* stream = nullptr;
     if (_wfopen_s(&stream, DataPath(app, L"pip.txt").c_str(), L"rt") == 0 && stream) {
-        int pos = 0, size = 25;
-        if (fscanf_s(stream, "%d %d", &pos, &size) == 2) {
+        int pos = 0, size = 25, version = 0;
+        const int fields = fscanf_s(stream, "%d %d %d", &pos, &size, &version);
+        fclose(stream);
+        if (fields >= 2 && version < 2) {
+            // One-time migration: the old default (左黒帯・中, 25%) was
+            // written to pip.txt as soon as any PiP option was touched,
+            // so a pre-version file cannot be told apart from a
+            // deliberate choice. Adopt the new default (左黒帯・下,
+            // 黒帯幅に合わせる) once and stamp the version; choices
+            // made from the menu afterwards are kept as-is.
+            g_pipPosition = 5;
+            g_pipSizePercent = 0;
+            SavePipSettings(app);
+            return;
+        }
+        if (fields >= 2) {
             if (pos >= 0 && pos <= 9)
                 g_pipPosition = pos;
-            if (size == 20 || size == 25 || size == 30 || size == 40)
+            if (size == 0 || size == 20 || size == 25 || size == 30 || size == 40)
                 g_pipSizePercent = size;
         }
-        fclose(stream);
-    }
-}
-
-void SavePipSettings(MMDApp& app) {
-    FILE* stream = nullptr;
-    if (_wfopen_s(&stream, DataPath(app, L"pip.txt").c_str(), L"wt") == 0 && stream) {
-        fprintf(stream, "%d %d\n", g_pipPosition, g_pipSizePercent);
-        fclose(stream);
     }
 }
 
@@ -287,6 +303,7 @@ void RefreshScriptMenu(MMDApp& app) {
                         MenuLabel(g_recentScripts[i]).c_str());
         }
     }
+    DarkenMenus(&app);
 }
 
 void RunScriptPath(MMDApp& app, const std::wstring& path) {
@@ -932,6 +949,262 @@ BOOL CALLBACK DarkenChild(HWND child, LPARAM) {
     return TRUE;
 }
 
+
+// ---- dark owner-draw menus -------------------------------------------
+// SetMenuInfo(MIM_BACKGROUND) alone would leave the system (black)
+// menu text on charcoal, so every item of the bar and its popups is
+// converted to MFT_OWNERDRAW and painted here: charcoal background,
+// light text, teal selection/check marks. The label is captured into
+// dwItemData at conversion time, so callers must not rely on
+// GetMenuString afterwards (none do: state sync uses IDs only).
+// MFT_RIGHTJUSTIFY / MFT_RADIOCHECK / MFT_SEPARATOR are preserved, so
+// the right-justified Alembic | スクリプト | オプション group and
+// radio/check states keep working; CheckMenuItem etc. are unaffected.
+struct DarkMenuItem {
+    std::uint32_t magic = 0x4D44534Bu; // "MDSK"
+    std::wstring text;
+    bool topLevel = false;
+    bool separator = false;
+    bool radioCheck = false;
+    bool hasSubmenu = false;
+};
+std::vector<std::unique_ptr<DarkMenuItem>> g_darkMenuItems;
+constexpr COLORREF kMenuBg = RGB(0x2B, 0x2B, 0x2E);
+constexpr COLORREF kMenuSurface = RGB(0x3A, 0x3A, 0x3E);
+constexpr COLORREF kMenuText = RGB(0xE8, 0xE8, 0xEA);
+constexpr COLORREF kMenuDisabled = RGB(0x77, 0x77, 0x7C);
+constexpr COLORREF kMenuAccent = RGB(0x14, 0xB8, 0xA6);
+constexpr COLORREF kMenuSelected = RGB(0x0F, 0x76, 0x6E);
+constexpr COLORREF kMenuSeparator = RGB(0x4A, 0x4A, 0x50);
+
+HFONT MenuFont(bool bold) {
+    static HFONT font = nullptr;
+    static HFONT boldFont = nullptr;
+    HFONT& slot = bold ? boldFont : font;
+    if (!slot) {
+        NONCLIENTMETRICSW metrics{};
+        metrics.cbSize = sizeof(metrics);
+        if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0)) {
+            if (bold)
+                metrics.lfMenuFont.lfWeight = FW_BOLD;
+            slot = CreateFontIndirectW(&metrics.lfMenuFont);
+        }
+        if (!slot)
+            slot = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+    }
+    return slot;
+}
+
+// "&F" -> "F" for measuring; "&&" (escaped, e.g. in file names) -> "&".
+std::wstring StripMnemonics(const std::wstring& text) {
+    std::wstring out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == L'&' && i + 1 < text.size()) {
+            if (text[i + 1] == L'&') {
+                out += L'&';
+                ++i;
+            }
+            continue;
+        }
+        out += text[i];
+    }
+    return out;
+}
+
+void DarkenMenuTree(HMENU menu, bool topLevel) {
+    if (!menu)
+        return;
+    static HBRUSH background = CreateSolidBrush(kMenuBg);
+    MENUINFO menuInfo{};
+    menuInfo.cbSize = sizeof(menuInfo);
+    menuInfo.fMask = MIM_BACKGROUND;
+    menuInfo.hbrBack = background;
+    SetMenuInfo(menu, &menuInfo);
+
+    const int count = GetMenuItemCount(menu);
+    for (int i = 0; i < count; ++i) {
+        MENUITEMINFOW info{};
+        info.cbSize = sizeof(info);
+        info.fMask = MIIM_FTYPE | MIIM_SUBMENU | MIIM_DATA;
+        if (!GetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &info))
+            continue;
+        if (info.hSubMenu)
+            DarkenMenuTree(info.hSubMenu, false);
+        if (info.fType & MFT_OWNERDRAW)
+            continue; // already converted (dynamic-menu refresh)
+        wchar_t text[512] = {};
+        MENUITEMINFOW textInfo{};
+        textInfo.cbSize = sizeof(textInfo);
+        textInfo.fMask = MIIM_STRING;
+        textInfo.dwTypeData = text;
+        textInfo.cch = static_cast<UINT>(_countof(text));
+        GetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &textInfo);
+
+        auto item = std::make_unique<DarkMenuItem>();
+        item->text = text;
+        item->topLevel = topLevel;
+        item->separator = (info.fType & MFT_SEPARATOR) != 0;
+        item->radioCheck = (info.fType & MFT_RADIOCHECK) != 0;
+        item->hasSubmenu = info.hSubMenu != nullptr;
+
+        MENUITEMINFOW convert{};
+        convert.cbSize = sizeof(convert);
+        convert.fMask = MIIM_FTYPE | MIIM_DATA;
+        convert.fType = (info.fType & (MFT_SEPARATOR | MFT_RIGHTJUSTIFY | MFT_RADIOCHECK |
+                                       MFT_MENUBARBREAK | MFT_MENUBREAK)) |
+                        MFT_OWNERDRAW;
+        convert.dwItemData = reinterpret_cast<ULONG_PTR>(item.get());
+        if (SetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &convert))
+            g_darkMenuItems.push_back(std::move(item));
+    }
+}
+
+DarkMenuItem* DarkItemFromData(ULONG_PTR data) {
+    auto* item = reinterpret_cast<DarkMenuItem*>(data);
+    return item && item->magic == 0x4D44534Bu ? item : nullptr;
+}
+
+} // namespace
+
+void DarkenMenus(MMDApp* app) {
+    if (!app || !app->MainWindow())
+        return;
+    DarkenMenuTree(GetMenu(app->MainWindow()), true);
+    DrawMenuBar(app->MainWindow());
+}
+
+bool HandleDarkMenuMeasureItem(void* measureItemStruct) {
+    auto* measure = static_cast<MEASUREITEMSTRUCT*>(measureItemStruct);
+    if (!measure || measure->CtlType != ODT_MENU)
+        return false;
+    DarkMenuItem* item = DarkItemFromData(measure->itemData);
+    if (!item)
+        return false;
+    if (item->separator) {
+        measure->itemWidth = 10;
+        measure->itemHeight = 7;
+        return true;
+    }
+    HDC dc = GetDC(nullptr);
+    HGDIOBJ oldFont = SelectObject(dc, MenuFont(false));
+    const std::wstring plain = StripMnemonics(item->text);
+    const std::size_t tab = plain.find(L'\t');
+    SIZE mainSize{};
+    GetTextExtentPoint32W(dc, plain.c_str(),
+                          static_cast<int>(tab == std::wstring::npos ? plain.size() : tab),
+                          &mainSize);
+    int width = mainSize.cx;
+    if (tab != std::wstring::npos) {
+        SIZE accelSize{};
+        GetTextExtentPoint32W(dc, plain.c_str() + tab + 1,
+                              static_cast<int>(plain.size() - tab - 1), &accelSize);
+        width += 24 + accelSize.cx;
+    }
+    SelectObject(dc, oldFont);
+    ReleaseDC(nullptr, dc);
+    if (item->topLevel) {
+        measure->itemWidth = static_cast<UINT>(width + 18);
+        measure->itemHeight = static_cast<UINT>(mainSize.cy + 6);
+    } else {
+        // Check-mark gutter + label/accelerator + submenu-arrow space.
+        measure->itemWidth = static_cast<UINT>(28 + width + 28);
+        measure->itemHeight = static_cast<UINT>(std::max<LONG>(mainSize.cy + 8, 20));
+    }
+    return true;
+}
+
+bool HandleDarkMenuDrawItem(void* drawItemStruct) {
+    auto* draw = static_cast<DRAWITEMSTRUCT*>(drawItemStruct);
+    if (!draw || draw->CtlType != ODT_MENU)
+        return false;
+    DarkMenuItem* item = DarkItemFromData(draw->itemData);
+    if (!item)
+        return false;
+    HDC dc = draw->hDC;
+    const RECT rect = draw->rcItem;
+    const bool selected = (draw->itemState & ODS_SELECTED) != 0;
+    const bool hot = (draw->itemState & ODS_HOTLIGHT) != 0;
+    const bool disabled = (draw->itemState & (ODS_GRAYED | ODS_DISABLED)) != 0;
+    const bool checked = (draw->itemState & ODS_CHECKED) != 0;
+
+    const COLORREF background =
+        selected && !item->topLevel ? kMenuSelected
+        : (selected || hot)         ? kMenuSurface
+                                    : kMenuBg;
+    {
+        HBRUSH brush = CreateSolidBrush(background);
+        FillRect(dc, &rect, brush);
+        DeleteObject(brush);
+    }
+    if (item->separator) {
+        HPEN pen = CreatePen(PS_SOLID, 1, kMenuSeparator);
+        HGDIOBJ oldPen = SelectObject(dc, pen);
+        const int y = (rect.top + rect.bottom) / 2;
+        MoveToEx(dc, rect.left + 4, y, nullptr);
+        LineTo(dc, rect.right - 4, y);
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+        return true;
+    }
+
+    const COLORREF textColor = disabled ? kMenuDisabled : kMenuText;
+    HGDIOBJ oldFont =
+        SelectObject(dc, MenuFont((draw->itemState & ODS_DEFAULT) != 0));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, textColor);
+
+    if (!item->topLevel && checked) {
+        SetTextColor(dc, selected ? RGB(0xFF, 0xFF, 0xFF) : kMenuAccent);
+        RECT gutter{rect.left, rect.top, rect.left + 28, rect.bottom};
+        DrawTextW(dc, item->radioCheck ? L"●" : L"✓", -1, &gutter,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SetTextColor(dc, textColor);
+    }
+
+    // Mnemonic underlines only while Alt is held (ODS_NOACCEL clear);
+    // DrawTextW renders "&x" underlined and "&&" as a single "&".
+    const bool noAccel = (draw->itemState & ODS_NOACCEL) != 0;
+    const std::wstring display = noAccel ? StripMnemonics(item->text) : item->text;
+    const UINT prefixFlag = noAccel ? DT_NOPREFIX : 0;
+    const std::size_t tab = display.find(L'\t');
+    const std::wstring label =
+        tab == std::wstring::npos ? display : display.substr(0, tab);
+    RECT labelRect = rect;
+    if (item->topLevel) {
+        DrawTextW(dc, label.c_str(), -1, &labelRect,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | prefixFlag);
+    } else {
+        labelRect.left += 28;
+        labelRect.right -= 24;
+        DrawTextW(dc, label.c_str(), -1, &labelRect,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | prefixFlag);
+        if (tab != std::wstring::npos) {
+            RECT accelRect = rect;
+            accelRect.right -= item->hasSubmenu ? 24 : 12;
+            DrawTextW(dc, display.c_str() + tab + 1, -1, &accelRect,
+                      DT_RIGHT | DT_VCENTER | DT_SINGLELINE | prefixFlag);
+        }
+        if (item->hasSubmenu) {
+            const int cx = rect.right - 14;
+            const int cy = (rect.top + rect.bottom) / 2;
+            const POINT arrow[3] = {{cx - 3, cy - 4}, {cx - 3, cy + 4}, {cx + 2, cy}};
+            HBRUSH brush = CreateSolidBrush(textColor);
+            HPEN pen = CreatePen(PS_SOLID, 1, textColor);
+            HGDIOBJ oldBrush = SelectObject(dc, brush);
+            HGDIOBJ oldPen = SelectObject(dc, pen);
+            Polygon(dc, arrow, 3);
+            SelectObject(dc, oldPen);
+            SelectObject(dc, oldBrush);
+            DeleteObject(pen);
+            DeleteObject(brush);
+        }
+    }
+    SelectObject(dc, oldFont);
+    return true;
+}
+
+namespace {
 } // namespace
 
 std::uint32_t ViewportClearColor(MMDApp* app) {
@@ -1006,11 +1279,14 @@ void SyncCustomMenuChecks(MMDApp* app) {
                            MorphWindowDocked(*app) ? MDS_CMD_MORPH_DOCK_RIGHT_BAR
                                                     : MDS_CMD_MORPH_FLOATING,
                            MF_BYCOMMAND);
-        const UINT pipSizeId = g_pipSizePercent <= 20   ? MDS_CMD_PIP_SIZE_SMALL
+        const UINT pipSizeId = g_pipSizePercent == 0    ? MDS_CMD_PIP_SIZE_BAR_WIDTH
+                               : g_pipSizePercent <= 20 ? MDS_CMD_PIP_SIZE_SMALL
                                : g_pipSizePercent >= 40 ? MDS_CMD_PIP_SIZE_LARGE
                                                         : MDS_CMD_PIP_SIZE_MEDIUM;
-        CheckMenuRadioItem(g_optionsMenu, MDS_CMD_PIP_SIZE_SMALL, MDS_CMD_PIP_SIZE_LARGE,
-                           pipSizeId, MF_BYCOMMAND);
+        for (UINT id : {MDS_CMD_PIP_SIZE_BAR_WIDTH, MDS_CMD_PIP_SIZE_SMALL,
+                        MDS_CMD_PIP_SIZE_MEDIUM, MDS_CMD_PIP_SIZE_LARGE})
+            CheckMenuItem(g_optionsMenu, id,
+                          MF_BYCOMMAND | (id == pipSizeId ? MF_CHECKED : MF_UNCHECKED));
         LoadFreezeSettings(*app);
         CheckMenuRadioItem(g_optionsMenu, MDS_CMD_FREEZE_POSE_CURRENT,
                            MDS_CMD_FREEZE_POSE_INITIAL,
@@ -1162,6 +1438,8 @@ void SetupCustomMenus(MMDApp* app) {
     AppendMenuW(pipMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(pipPosMenu),
                 english ? L"Position" : L"位置");
     HMENU pipSizeMenu = CreatePopupMenu();
+    AppendMenuW(pipSizeMenu, MF_STRING, MDS_CMD_PIP_SIZE_BAR_WIDTH,
+                english ? L"Fit black-bar width" : L"黒帯幅に合わせる");
     AppendMenuW(pipSizeMenu, MF_STRING, MDS_CMD_PIP_SIZE_SMALL, english ? L"Small (20%)" : L"小（20%）");
     AppendMenuW(pipSizeMenu, MF_STRING, MDS_CMD_PIP_SIZE_MEDIUM, english ? L"Medium (25%)" : L"中（25%）");
     AppendMenuW(pipSizeMenu, MF_STRING, MDS_CMD_PIP_SIZE_LARGE, english ? L"Large (40%)" : L"大（40%）");
@@ -1216,7 +1494,7 @@ void SetupCustomMenus(MMDApp* app) {
     files::RefreshRecentMenu(*app);
     files::RefreshRecentModelsMenu(*app);
     SyncCustomMenuChecks(app);
-    DrawMenuBar(window);
+    DarkenMenus(app); // dark owner-draw bar + popups (also DrawMenuBar)
 
     if (!GetDlgItem(window, panel::kBoneDisableButton)) {
         HWND button = CreateWindowExW(
@@ -1538,10 +1816,12 @@ bool HandleCustomMenuCommand(MMDApp* app, int id) {
         InvalidateRect(app->MainWindow(), nullptr, FALSE);
         return true;
     }
-    if (id >= MDS_CMD_PIP_SIZE_SMALL && id <= MDS_CMD_PIP_SIZE_LARGE) {
+    if (id == MDS_CMD_PIP_SIZE_BAR_WIDTH ||
+        (id >= MDS_CMD_PIP_SIZE_SMALL && id <= MDS_CMD_PIP_SIZE_LARGE)) {
         LoadPipSettings(*app);
         static constexpr int kPercents[] = {20, 25, 40};
-        g_pipSizePercent = kPercents[id - MDS_CMD_PIP_SIZE_SMALL];
+        g_pipSizePercent =
+            id == MDS_CMD_PIP_SIZE_BAR_WIDTH ? 0 : kPercents[id - MDS_CMD_PIP_SIZE_SMALL];
         SavePipSettings(*app);
         SyncCustomMenuChecks(app);
         InvalidateRect(app->MainWindow(), nullptr, FALSE);

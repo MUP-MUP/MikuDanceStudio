@@ -127,6 +127,14 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     case WM_INITMENUPOPUP:
         SyncCustomMenuChecks(app);
         return 0;
+    case WM_MEASUREITEM:
+        if (HandleDarkMenuMeasureItem(reinterpret_cast<void*>(lParam)))
+            return TRUE;
+        break;
+    case WM_DRAWITEM:
+        if (HandleDarkMenuDrawItem(reinterpret_cast<void*>(lParam)))
+            return TRUE;
+        break;
     case WM_COMMAND:
         CommandDispatch(reinterpret_cast<HWND>(lParam), wParam);
         return 0;

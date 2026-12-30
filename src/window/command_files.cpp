@@ -271,7 +271,7 @@ void RefreshRecentMenu(MMDApp& app) {
     InsertMenuW(fileMenu, static_cast<UINT>(insertPos), MF_BYPOSITION | MF_POPUP,
                 reinterpret_cast<UINT_PTR>(g_recentMenu),
                 app.EnglishUI() ? L"Recent projects" : L"\u6700\u8fd1\u4f7f\u3063\u305f\u30d7\u30ed\u30b8\u30a7\u30af\u30c8");
-    DrawMenuBar(app.MainWindow());
+    DarkenMenus(&app); // convert the rebuilt submenu to dark owner-draw
 }
 
 void AddRecentProject(MMDApp& app, const wchar_t* path) {
@@ -413,7 +413,7 @@ void RefreshRecentModelsMenu(MMDApp& app) {
                 reinterpret_cast<UINT_PTR>(g_recentModelsMenu),
                 app.EnglishUI() ? L"Recent models"
                                 : L"\u6700\u8fd1\u8aad\u307f\u8fbc\u3093\u3060\u30e2\u30c7\u30eb");
-    DrawMenuBar(app.MainWindow());
+    DarkenMenus(&app); // convert the rebuilt submenu to dark owner-draw
 }
 
 void AddRecentModel(MMDApp& app, const wchar_t* path) {

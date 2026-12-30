@@ -32,6 +32,7 @@
 #include "mikudancestudio/ported_funcs.hpp"
 #include "mikudancestudio/panel_controls.hpp"
 #include "interpolation_panel.hpp"
+#include "morph_window.hpp"
 #include "mikudancestudio/timeline_selection_grid.hpp"
 
 namespace mikudancestudio {
@@ -160,7 +161,21 @@ void HandleWindowPaint(MMDApp* app) {
         SelectObject(hdc, blk);
         const int viewTop = app->state.hideTop;
         Rectangle(hdc, 0, 0, app->state.hideLeft, top);
-        Rectangle(hdc, app->state.hideRight, 0, rc.right, top);
+        // Right black bar, excluding the docked morph panel (a child
+        // window there): painting the bar over it erased the panel on
+        // every WM_PAINT. WS_CLIPCHILDREN also clips this, but keep
+        // the fill itself correct for any paint DC.
+        RECT dock{};
+        if (MorphDockedRect(dock) && dock.left < rc.right && dock.top < top) {
+            if (dock.top > 0)
+                Rectangle(hdc, app->state.hideRight, 0, rc.right, dock.top);
+            if (dock.bottom < top)
+                Rectangle(hdc, app->state.hideRight, dock.bottom, rc.right, top);
+            if (dock.left > app->state.hideRight)
+                Rectangle(hdc, app->state.hideRight, dock.top, dock.left, dock.bottom);
+        } else {
+            Rectangle(hdc, app->state.hideRight, 0, rc.right, top);
+        }
         if (viewTop > rc.top) {
             Rectangle(hdc, 0, 0, rc.right, viewTop);
             Rectangle(hdc, 0, app->state.hideBottom, rc.right, top);

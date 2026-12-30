@@ -313,8 +313,14 @@ WindowStartup InitMainWindowAndD3D(MMDApp* app, HINSTANCE hInstance, int nShowCm
     }
 
     auto startup = WindowStartup::WindowFailed;
+    // WS_CLIPCHILDREN: the main WM_PAINT (black-bar fills, panel
+    // chrome) must not paint over child windows -- notably the morph
+    // panel docked in the right black bar, which it erased. Child
+    // controls paint themselves; labels drawn in the gaps are
+    // unaffected.
     s.MainWindow() = CreateWindowExA(0, mainClass.lpszClassName, "MikuDanceStudio",
-                                   WS_OVERLAPPEDWINDOW, X, Y, nWidth, nHeight, nullptr, nullptr,
+                                   WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, X, Y, nWidth, nHeight,
+                                   nullptr, nullptr,
                                    hInstance, &startup);
     if (!s.MainWindow()) {
         if (startup == WindowStartup::WindowFailed)
