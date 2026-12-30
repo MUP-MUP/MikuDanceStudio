@@ -96,6 +96,7 @@ void Load(MMDApp& app, Type type, const wchar_t* path, Source source,
         break;
     case Type::Motion:
         LoadVmdMotion(app, path);
+        AddRecentMotion(app, path);
         break;
     case Type::Wave:
         LoadWaveFile(&app);

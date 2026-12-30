@@ -65,6 +65,9 @@ void OpenRecentProject(MMDApp& app, int index);
 void AddRecentModel(MMDApp& app, const wchar_t* path);
 void RefreshRecentModelsMenu(MMDApp& app);
 void OpenRecentModel(MMDApp& app, int index);
+void AddRecentMotion(MMDApp& app, const wchar_t* path);
+void RefreshRecentMotionsMenu(MMDApp& app);
+void OpenRecentMotion(MMDApp& app, int index);
 // 設定 dialog: Alembic default save folder (Data\settings.txt).
 // Empty = previous-folder behaviour. Export dialog opens there.
 std::wstring AlembicDefaultFolder(MMDApp& app);

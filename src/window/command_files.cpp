@@ -495,4 +495,163 @@ void OpenRecentModel(MMDApp& app, int index) {
     LoadModelFile(&app, path.c_str());
     AddRecentModel(app, path.c_str());
 }
+
+// --- recent motions (AppData recent_motions.txt, UTF-8, newest first) ---
+namespace {
+std::vector<std::wstring> g_recentMotions;
+bool g_recentMotionsLoaded = false;
+HMENU g_recentMotionsMenu = nullptr;
+
+std::wstring RecentMotionsFilePath(MMDApp& app) {
+    return SettingsFilePath(app.ExeDir(), L"recent_motions.txt");
+}
+
+void LoadRecentMotions(MMDApp& app) {
+    if (g_recentMotionsLoaded)
+        return;
+    g_recentMotionsLoaded = true;
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, RecentMotionsFilePath(app).c_str(), L"rb") != 0 || !stream)
+        return;
+    char line[1024];
+    while (std::fgets(line, sizeof(line), stream) && g_recentMotions.size() < kRecentLimit) {
+        std::string utf8(line);
+        while (!utf8.empty() && (utf8.back() == '\n' || utf8.back() == '\r'))
+            utf8.pop_back();
+        if (utf8.empty())
+            continue;
+        const int size = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+        if (size <= 1)
+            continue;
+        std::wstring wide(static_cast<std::size_t>(size - 1), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, wide.data(), size);
+        g_recentMotions.push_back(wide);
+    }
+    std::fclose(stream);
+}
+
+void SaveRecentMotions(MMDApp& app) {
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, RecentMotionsFilePath(app).c_str(), L"wb") != 0 || !stream)
+        return;
+    for (const auto& path : g_recentMotions) {
+        const int size = WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, nullptr, 0, nullptr,
+                                             nullptr);
+        if (size <= 1)
+            continue;
+        std::string utf8(static_cast<std::size_t>(size - 1), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, utf8.data(), size, nullptr, nullptr);
+        std::fwrite(utf8.data(), 1, utf8.size(), stream);
+        std::fputc('\n', stream);
+    }
+    std::fclose(stream);
+}
+
+// Label: file name plus up to two parent directory levels,
+// e.g. grandparent\parent\file.vmd.
+std::wstring RecentMotionLabel(const std::wstring& path) {
+    std::wstring label = path;
+    std::size_t cut = std::wstring::npos;
+    std::size_t searchEnd = path.size();
+    for (int level = 0; level < 3; ++level) {
+        const std::size_t slash = path.find_last_of(L"\\/", searchEnd - 1);
+        if (slash == std::wstring::npos || slash == 0) {
+            cut = std::wstring::npos;
+            break;
+        }
+        cut = slash + 1;
+        searchEnd = slash;
+    }
+    if (cut != std::wstring::npos)
+        label = path.substr(cut);
+    for (std::size_t pos = 0; (pos = label.find(L'&', pos)) != std::wstring::npos; pos += 2)
+        label.insert(pos, 1, L'&');
+    return label;
+}
+} // namespace
+
+void RefreshRecentMotionsMenu(MMDApp& app) {
+    LoadRecentMotions(app);
+    HMENU menu = GetMenu(app.MainWindow());
+    if (!menu)
+        return;
+    HMENU fileMenu = GetSubMenu(menu, 0);
+    if (!fileMenu)
+        return;
+    if (g_recentMotionsMenu) {
+        for (int i = GetMenuItemCount(fileMenu) - 1; i >= 0; --i) {
+            if (GetSubMenu(fileMenu, i) == g_recentMotionsMenu)
+                RemoveMenu(fileMenu, static_cast<UINT>(i), MF_BYPOSITION);
+        }
+        DestroyMenu(g_recentMotionsMenu);
+        g_recentMotionsMenu = nullptr;
+    }
+    g_recentMotionsMenu = CreatePopupMenu();
+    if (g_recentMotions.empty()) {
+        AppendMenuW(g_recentMotionsMenu, MF_STRING | MF_GRAYED, 0,
+                    app.EnglishUI() ? L"(none)" : L"(なし)");
+    } else {
+        for (std::size_t i = 0; i < g_recentMotions.size() && i < kRecentLimit; ++i) {
+            const bool exists =
+                GetFileAttributesW(g_recentMotions[i].c_str()) != INVALID_FILE_ATTRIBUTES;
+            AppendMenuW(g_recentMotionsMenu, MF_STRING | (exists ? 0 : MF_GRAYED),
+                        MDS_CMD_RECENT_MOTION_FIRST + static_cast<UINT>(i),
+                        RecentMotionLabel(g_recentMotions[i]).c_str());
+        }
+    }
+    // Insert right after モーション読込（リターゲット） (375), else after
+    // モーションデータ読込 (209), else at the end.
+    int insertPos = GetMenuItemCount(fileMenu);
+    for (int i = 0; i < GetMenuItemCount(fileMenu); ++i) {
+        if (GetMenuItemID(fileMenu, i) == MDS_CMD_LOAD_MOTION_RETARGET) {
+            insertPos = i + 1;
+            break;
+        }
+        if (GetMenuItemID(fileMenu, i) == MDS_CMD_LOAD_MOTION)
+            insertPos = i + 1;
+    }
+    InsertMenuW(fileMenu, static_cast<UINT>(insertPos), MF_BYPOSITION | MF_POPUP,
+                reinterpret_cast<UINT_PTR>(g_recentMotionsMenu),
+                app.EnglishUI() ? L"Recent motions" : L"最近読み込んだモーション");
+    DarkenMenus(&app); // convert the rebuilt submenu to dark owner-draw
+}
+
+void AddRecentMotion(MMDApp& app, const wchar_t* path) {
+    if (!path || !*path)
+        return;
+    LoadRecentMotions(app);
+    g_recentMotions.erase(
+        std::remove_if(g_recentMotions.begin(), g_recentMotions.end(),
+                       [&](const std::wstring& item) { return _wcsicmp(item.c_str(), path) == 0; }),
+        g_recentMotions.end());
+    g_recentMotions.insert(g_recentMotions.begin(), std::wstring(path));
+    if (g_recentMotions.size() > kRecentLimit)
+        g_recentMotions.resize(kRecentLimit);
+    SaveRecentMotions(app);
+    RefreshRecentMotionsMenu(app);
+}
+
+void OpenRecentMotion(MMDApp& app, int index) {
+    LoadRecentMotions(app);
+    if (index < 0 || static_cast<std::size_t>(index) >= g_recentMotions.size())
+        return;
+    const std::wstring path = g_recentMotions[static_cast<std::size_t>(index)];
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        g_recentMotions.erase(g_recentMotions.begin() + index);
+        SaveRecentMotions(app);
+        RefreshRecentMotionsMenu(app);
+        if (app.EnglishUI())
+            MessageBoxA(app.MainWindow(), "The file no longer exists.", "recent motions",
+                        MB_OK | MB_TOPMOST);
+        else
+            JapaneseMessage(app, L"ファイルが見つかりません。",
+                            L"最近読み込んだモーション", MB_OK | MB_TOPMOST);
+        return;
+    }
+    // Normal motion load (same as モーションデータ読込).
+    LoadVmdMotion(app, path.c_str());
+    app.SceneModified() = 1;
+    app.PhysicsResetPending() = 1;
+    AddRecentMotion(app, path.c_str());
+}
 } // namespace mikudancestudio::files

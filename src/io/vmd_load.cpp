@@ -375,7 +375,7 @@ bool ConfirmTarget(MMDApp& app, const char* target, bool legacy) {
 }
 
 // ---- モーション読込（リターゲット） ----
-// Lists VMD bone/morph tracks with no same-name track on the selected
+// Lists VMD morph tracks first, then bone tracks, with no same-name track with no same-name track on the selected
 // model; each row maps the source track to a target bone/morph (or
 // 読み込まない). Similar names are pre-selected (あ2 -> あ). Matched
 // tracks load as usual; mapped tracks replace the target's existing
@@ -491,8 +491,27 @@ void LayoutRetargetDialog(HWND hwnd, RetargetDialogState* state) {
     if (state->panel)
         MoveWindow(state->panel, 0, kRetargetHeaderHeight, client.right,
                    std::max(0L, client.bottom - kRetargetHeaderHeight), FALSE);
+    // Resizable dialog: keep the scroll offset valid for the new panel
+    // height and stretch each row combo to the new width (labels are
+    // painted, so they follow automatically). Combo positions are
+    // absolute within the panel, hence the -scroll term; this also
+    // re-syncs them after ScrollWindowEx moved them during scrolling.
+    const int panelHeight =
+        std::max(0L, client.bottom - kRetargetHeaderHeight);
+    state->scroll = std::clamp(state->scroll, 0,
+                               std::max(0, RetargetContentHeight(state) -
+                                               panelHeight));
+    int y = 4 - state->scroll;
+    for (auto& row : *state->rows) {
+        if (row.combo)
+            MoveWindow(row.combo, 330, y,
+                       std::max(80L, client.right - 365), 220, FALSE);
+        y += kRetargetRowHeight;
+    }
     UpdateRetargetScrollBar(state);
     InvalidateRect(hwnd, nullptr, FALSE);
+    if (state->panel)
+        InvalidateRect(state->panel, nullptr, FALSE);
 }
 void PaintRetargetLabels(HWND panel, RetargetDialogState* state) {
     PAINTSTRUCT paint{};
@@ -655,6 +674,12 @@ LRESULT CALLBACK RetargetDialogProc(HWND hwnd, UINT message, WPARAM wParam,
     if (!state)
         return DefWindowProcW(hwnd, message, wParam, lParam);
     switch (message) {
+    case WM_GETMINMAXINFO: {
+        auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
+        info->ptMinTrackSize.x = 560;
+        info->ptMinTrackSize.y = 320;
+        return 0;
+    }
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
@@ -730,10 +755,11 @@ bool ShowRetargetDialog(MMDApp& app, std::vector<RetargetRow>& rows) {
     RECT parentRect{};
     GetWindowRect(parent, &parentRect);
     HWND dialog = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, L"MdsRetargetDialog",
+        0, L"MdsRetargetDialog",
         app.EnglishUI() ? L"Load motion (retarget)"
                         : L"モーション読込（リターゲット）",
-        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
+            WS_MAXIMIZEBOX | WS_CLIPCHILDREN,
         parentRect.left + 160, parentRect.top + 120, 720, 560, parent,
         nullptr, instance, &state);
     if (!dialog)
@@ -818,16 +844,16 @@ bool ReadMotionRetarget(MMDApp& app, const wchar_t* path) {
         for (auto& [name, row] : grouped)
             rows.push_back(std::move(row));
     };
-    collectRows(false, motion.bones, boneIndex, boneNames,
-                [&](const vmd::BoneFrame& frame) {
-                    char name[30] = {};
-                    header.CopyBoneName(name, frame.name);
-                    return std::string(name);
-                });
     collectRows(true, motion.morphs, morphIndex, morphNames,
                 [](const vmd::MorphFrame& frame) {
                     char name[30] = {};
                     vmd::Header::CopyName(name, frame.name);
+                    return std::string(name);
+                });
+    collectRows(false, motion.bones, boneIndex, boneNames,
+                [&](const vmd::BoneFrame& frame) {
+                    char name[30] = {};
+                    header.CopyBoneName(name, frame.name);
                     return std::string(name);
                 });
     RetargetMap map;

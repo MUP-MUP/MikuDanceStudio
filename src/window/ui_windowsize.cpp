@@ -56,19 +56,21 @@ void LayoutTimelineControls(HWND hwnd, int side, int bottom) {
     // Custom buttons: two right-anchored rows of uniform width so they
     // no longer collide with the copy group on one long row.
     const int kCustomButtons[] = {
+        // Row 1
         panel::kSelectAllKeysButton,        // 全キー選択
+        panel::kPasteToTargetButton,        // 対象へペースト
+        panel::kDeleteRedundantKeysButton,  // 不要キー削除
+        panel::kExternalParentRecordButton, // 外部親1
+        panel::kBoneDisableButton,          // ボーン無効
+        // Row 2
         panel::kSelectTargetKeysButton,     // 対象全キー
         panel::kPhysicsReleaseButton,       // 物理解除
-        panel::kPasteToTargetButton,        // 対象へペースト
-        panel::kExternalParentRecordButton, // 外部親1
-        panel::kExternalParentApplyButton,  // 外部親2
-        panel::kDeleteRedundantKeysButton,  // 不要キー削除
         panel::kThinKeysButton,             // キー間引き
-        panel::kBoneDisableButton,          // ボーン無効
+        panel::kExternalParentApplyButton,  // 外部親2
         panel::kCameraPipButton,            // カメラ小窓
     };
     constexpr int kButtonWidth = 88;
-    constexpr int kPerRow = 6;
+    constexpr int kPerRow = 5;
     const int count = static_cast<int>(sizeof(kCustomButtons) / sizeof(kCustomButtons[0]));
     for (int i = 0; i < count; ++i) {
         const int row = i / kPerRow;

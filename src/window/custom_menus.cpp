@@ -500,7 +500,8 @@ bool IsDynamicRecentSubmenu(HMENU submenu, const wchar_t* label) {
     for (int i = 0; i < count; ++i) {
         const UINT id = GetMenuItemID(submenu, i);
         if ((id >= MDS_CMD_RECENT_PROJECT_FIRST && id <= MDS_CMD_RECENT_PROJECT_LAST) ||
-            (id >= MDS_CMD_RECENT_MODEL_FIRST && id <= MDS_CMD_RECENT_MODEL_LAST))
+            (id >= MDS_CMD_RECENT_MODEL_FIRST && id <= MDS_CMD_RECENT_MODEL_LAST) ||
+            (id >= MDS_CMD_RECENT_MOTION_FIRST && id <= MDS_CMD_RECENT_MOTION_LAST))
             return true;
     }
     return false;
@@ -1614,6 +1615,7 @@ void SetupCustomMenus(MMDApp* app) {
     RefreshScriptMenu(*app);
     files::RefreshRecentMenu(*app);
     files::RefreshRecentModelsMenu(*app);
+    files::RefreshRecentMotionsMenu(*app);
     SyncCustomMenuChecks(app);
     DarkenMenus(app); // dark owner-draw bar + popups (also DrawMenuBar)
 
@@ -2205,6 +2207,7 @@ bool HandleCustomMenuCommand(MMDApp* app, int id) {
         dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
         if (GetOpenFileNameW(&dialog)) {
             LoadVmdMotionRetarget(*app, path);
+            files::AddRecentMotion(*app, path);
             app->SceneModified() = 1;
             app->PhysicsResetPending() = 1;
         }

@@ -222,6 +222,7 @@ bool IsDynamicMenuId(int id) {
     return (id >= MDS_CMD_RECENT_PROJECT_FIRST && id <= MDS_CMD_RECENT_PROJECT_LAST) ||
            (id >= MDS_CMD_RECENT_SCRIPT_FIRST && id <= MDS_CMD_RECENT_SCRIPT_LAST) ||
            (id >= MDS_CMD_RECENT_MODEL_FIRST && id <= MDS_CMD_RECENT_MODEL_LAST) ||
+           (id >= MDS_CMD_RECENT_MOTION_FIRST && id <= MDS_CMD_RECENT_MOTION_LAST) ||
            id == MDS_CMD_SHORTCUT_SETTINGS;
 }
 
