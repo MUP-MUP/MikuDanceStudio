@@ -10,6 +10,7 @@
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/model.hpp"
 #include "../model/selected_keys.hpp"
+#include "edit_history.hpp"
 
 namespace mikudancestudio::editor {
 
@@ -62,6 +63,9 @@ inline void ClearGlobalKeySelection(MMDApp& app) {
 }
 
 inline void BeginGlobalKeyEdit(MMDApp& app) {
+    // Snapshot first (selection included), then clear the selection as
+    // the register/paste paths expect. Ctrl+Z in camera mode restores it.
+    PushGlobalKeyUndo(app);
     app.SceneModified() = 1;
     ClearGlobalKeySelection(app);
 }

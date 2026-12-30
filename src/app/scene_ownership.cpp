@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "../model/global_key_track.hpp"
+#include "../window/edit_history.hpp"
 #include "../window/window_timers.hpp"
 
 #include "mikudancestudio/accessory_layout.hpp"
@@ -104,6 +105,9 @@ void ClearSceneMedia(MMDApp& app) {
 }
 
 void AllocateGlobalTimelineTracks(MMDApp& app) {
+    // Fresh tracks (startup / new project / project load): global-track
+    // undo snapshots of the previous scene must not be restorable.
+    editor::ClearGlobalKeyUndo();
     app.CameraKeys() = NewZeroedTrack<mdl::CameraKey>();
     app.LightKeys() = NewZeroedTrack<mdl::LightKey>();
     app.ShadowKeys() = NewZeroedTrack<mdl::SelfShadowKey>();

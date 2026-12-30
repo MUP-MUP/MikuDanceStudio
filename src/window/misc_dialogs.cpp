@@ -33,6 +33,7 @@
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/panel_controls.hpp"
 #include "../model/bone_edit_history.hpp"
+#include "edit_history.hpp"
 
 namespace mikudancestudio {
 
@@ -70,6 +71,7 @@ void ApplyCameraFrameScaleAdd(MMDApp* app, HWND hDlg) { // VA 0x0043DAD0
     add[4] = static_cast<float>(add[4] * 3.141592) / 180.0f;
     add[5] = static_cast<float>(add[5] * 3.141592) / 180.0f;
 
+    editor::PushGlobalKeyUndo(*app);
     mdl::CameraKey* keys = app->CameraKeys();
     for (std::size_t i = 0; i < mdl::kTimelineKeyCapacity; ++i) {
         mdl::CameraKey& key = keys[i];
@@ -214,6 +216,7 @@ void ApplyMorphScaleAdd(MMDApp* app, HWND hDlg) { // VA 0x0043E680
     const float add = static_cast<float>(atof(buf));
 
     if (scale != 1.0f || add != 0.0f) {
+        BeginModelKeyUndo(*model, app->state.currentFrame, 0, true, false);
         mdl::MorphKey* keys = model->morphKeys;
         for (std::size_t i = 0; i < mdl::kMorphKeyCapacity; ++i) {
             if (keys[i].allocated != 0)

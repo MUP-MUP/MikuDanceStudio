@@ -385,6 +385,14 @@ void SyncModelEditControls(mdl::ModelRecord* model);                    // VA 0x
 // reinsertion snapshot with room for three 64-byte bone-key records per key.
 mdl::BonePoseSnapshot* BeginBonePoseUndo(mdl::ModelRecord& model, int count);
 void BeginBoneKeyInsertionUndo(mdl::ModelRecord& model, int frame, std::size_t count);
+// Custom undo extension: a bone-key entry (room for boneCapacity inserted /
+// overwritten bone keys) plus, on request, full morph-track and/or
+// display-track snapshots taken before the edit, so morph/display key
+// register, delete and paste undo in the same step as any bone keys.
+// Also captures the per-bone physics-off flags and maxFrame. Call before
+// mutating (and before clearing the key selection, so undo restores it).
+void BeginModelKeyUndo(mdl::ModelRecord& model, int frame, std::size_t boneCapacity,
+                       bool morphKeys, bool displayKeys);
 void BeginRangeScaleBoneUndo(mdl::ModelRecord* model, int frame, int transformedKeyCount);
 
 // Live controls register at an absolute frame. Clipboard and VMD frames are relative.

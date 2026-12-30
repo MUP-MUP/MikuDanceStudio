@@ -177,6 +177,9 @@ int LuaRegisterBoneKey(lua_State* lua) {
     const int bone = FindBone(*model, boneName);
     if (bone < 0)
         return luaL_error(lua, "bone not found: %s", boneName);
+    // Open an undo entry first: RegisterBonePoseAtFrame appends the
+    // displaced keys to the current entry, which must be this edit's.
+    BeginModelKeyUndo(*model, static_cast<int>(frame < 0 ? 0 : frame), 1, false, false);
     RegisterBonePoseAtFrame(model, bone, static_cast<std::uint32_t>(frame < 0 ? 0 : frame),
                             app->PlaybackPhysicsMode());
     app->SceneModified() = 1;
@@ -195,6 +198,7 @@ int LuaRegisterMorphKey(lua_State* lua) {
     const int morph = FindMorph(*model, morphName);
     if (morph < 0)
         return luaL_error(lua, "morph not found: %s", morphName);
+    BeginModelKeyUndo(*model, static_cast<int>(frame < 0 ? 0 : frame), 0, true, false);
     RegisterMorphKeyCurrent(model, morph, static_cast<int>(frame < 0 ? 0 : frame));
     app->SceneModified() = 1;
     PanelPaint(app);
@@ -250,8 +254,8 @@ int LuaDeleteSelectedKeys(lua_State* lua) {
     MMDApp* app = AppFromLua(lua);
     const lua_Integer count = SelectedKeyCount(*app);
     if (count > 0) {
-        // Same path as the Delete key / delete-frames button (no undo
-        // snapshot, matching the UI behavior).
+        // Same path as the Delete key / delete-frames button, including
+        // its undo snapshot (model keys, or global tracks in camera mode).
         DeleteMarkedKeyframes(app);
         app->SceneModified() = 1;
         PanelPaint(app);

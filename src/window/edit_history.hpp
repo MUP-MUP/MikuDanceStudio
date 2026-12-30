@@ -12,6 +12,13 @@ enum class HistorySource {
 };
 void ApplyHistory(MMDApp& app, HWND window, int command, HistorySource source);
 
+// Global-track (camera/light/self-shadow/gravity/accessory) undo history,
+// used in camera mode where the per-model history does not apply.
+// PushGlobalKeyUndo snapshots every global track before an edit;
+// ClearGlobalKeyUndo drops the history (project load / new project).
+void PushGlobalKeyUndo(MMDApp& app);
+void ClearGlobalKeyUndo();
+
 inline void EnableUndo(HWND window) {
     EnableWindow(GetDlgItem(window, panel::kUndoButton), TRUE);
     EnableWindow(GetDlgItem(window, panel::kRedoButton), FALSE);

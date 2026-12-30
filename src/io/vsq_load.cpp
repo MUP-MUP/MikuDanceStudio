@@ -469,6 +469,7 @@ void LoadVsqFile(MMDApp& app, const wchar_t* path) {
     Mouth mouth{};
     if (!model || !FindMouth(app, *model, mouth))
         return;
+    BeginModelKeyUndo(*model, app.CurrentFrame(), 0, true, false);
     mdl::ClearModelKeySelection(*model);
     for (const auto& note : notes)
         RegisterNote(*model, mouth, note);

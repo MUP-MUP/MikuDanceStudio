@@ -132,6 +132,7 @@ template <class Camera> bool LoadSceneTracks(MMDApp& app, MotionReader& file) {
             return false;
     }
 
+    editor::PushGlobalKeyUndo(app);
     RegisterTrack(app, cameras, RegisterCameraKey);
     RegisterTrack(app, lights, RegisterLightKey);
     RegisterTrack(app, shadows, RegisterSelfShadowKey);
@@ -187,9 +188,11 @@ bool ModelMotion::Read(MotionReader& file) {
 
 void ModelMotion::Apply(MMDApp& app, mdl::ModelRecord& model, const vmd::Header& header) const {
     const int offset = app.CurrentFrame();
-    BeginBoneKeyInsertionUndo(model, offset, bones.size());
+    // One undo entry for the whole motion: bone keys per displaced slot,
+    // morph/display tracks snapshotted whole.
+    BeginModelKeyUndo(model, offset, bones.size(), !morphs.empty(),
+                      displays.has_value() && !displays->empty());
     mdl::ClearModelKeySelection(model);
-    editor::EnableUndo(app.MainWindow());
 
     // Resolve names through local indexes: a linear name scan per record
     // is O(records x bones/morphs) on large motions. Unmatched names are

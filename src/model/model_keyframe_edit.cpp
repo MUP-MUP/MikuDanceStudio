@@ -11,6 +11,8 @@
 #include <memory>
 #include <new>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 #include "mikudancestudio/frame_registration_message.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
@@ -72,11 +74,180 @@ int PreviousSlot(int cursor) {
     return cursor ? cursor - 1 : mdl::kUndoHistoryDepth - 1;
 }
 
+mdl::UndoRecord& AdvanceUndo(mdl::ModelRecord& model);
+// ---- morph/display side snapshots (custom undo extension) ----------------
+// The original undo entry only stores displaced bone keys. Morph and
+// display tracks are small enough (20000 x 20 B / 1000 records) to snapshot
+// whole, which makes register/delete/paste/thin of those keys undoable in
+// the same step as any bone keys in the entry. Display records own IK /
+// external-parent buffers, so their contents are deep-copied; the slot
+// buffers themselves are never reallocated after model load. Snapshots live
+// beside the ring, keyed by (model, ring cursor), and swap with the live
+// tracks on undo/redo, so one snapshot serves both directions.
+struct DisplayKeySnapshot {
+    std::uint32_t frame = 0;
+    std::uint32_t previous = 0;
+    std::uint32_t next = 0;
+    std::uint8_t visible = 0;
+    std::uint8_t allocated = 0;
+    std::vector<std::uint8_t> ik;
+    std::vector<mdl::BoneReference> selectors;
+};
+
+struct ModelKeySideSnapshot {
+    const mdl::ModelRecord* model = nullptr;
+    int cursor = -1;
+    std::uint32_t boneCount = 0;
+    std::uint32_t morphCount = 0;
+    std::uint32_t ikChainCount = 0;
+    std::uint32_t boneOrderCount = 0;
+    std::uint32_t maxFrame = 0;
+    bool morphKeys = false;
+    bool displayKeys = false;
+    std::vector<mdl::MorphKey> morph;
+    std::vector<float> morphValues;
+    std::vector<DisplayKeySnapshot> display;
+    unsigned char loadComplete = 0;
+    std::vector<std::uint8_t> ikEnabled;
+    std::vector<mdl::BoneOrderEntry> bindings;
+    std::vector<std::uint8_t> bonePhysics;
+};
+
+std::vector<ModelKeySideSnapshot>& SideSnapshots() {
+    static std::vector<ModelKeySideSnapshot> snapshots;
+    return snapshots;
+}
+
+ModelKeySideSnapshot* FindSideSnapshot(const mdl::ModelRecord* model, int cursor) {
+    for (auto& snapshot : SideSnapshots())
+        if (snapshot.model == model && snapshot.cursor == cursor)
+            return &snapshot;
+    return nullptr;
+}
+
+void ClearSideSnapshot(const mdl::ModelRecord* model, int cursor) {
+    if (auto* snapshot = FindSideSnapshot(model, cursor))
+        *snapshot = ModelKeySideSnapshot{};
+}
+
+ModelKeySideSnapshot CaptureSideSnapshot(mdl::ModelRecord& model, bool morphKeys,
+                                         bool displayKeys) {
+    ModelKeySideSnapshot snapshot;
+    snapshot.model = &model;
+    snapshot.boneCount = model.boneCount;
+    snapshot.morphCount = model.morphCount;
+    snapshot.ikChainCount = model.ikChainCount;
+    snapshot.boneOrderCount = model.boneOrderCount;
+    snapshot.maxFrame = model.maxFrame;
+    snapshot.morphKeys = morphKeys;
+    snapshot.displayKeys = displayKeys;
+    if (model.boneTable) {
+        snapshot.bonePhysics.resize(model.boneCount);
+        for (std::uint32_t i = 0; i < model.boneCount; ++i)
+            snapshot.bonePhysics[i] = model.boneTable[i].physicsDisabled;
+    }
+    if (morphKeys && model.morphKeys) {
+        snapshot.morph.assign(model.morphKeys, model.morphKeys + mdl::kMorphKeyCapacity);
+        if (model.morphs) {
+            snapshot.morphValues.resize(model.morphCount);
+            for (std::uint32_t i = 0; i < model.morphCount; ++i)
+                snapshot.morphValues[i] = model.morphs[i].value;
+        }
+    }
+    if (displayKeys && model.displayKeys) {
+        snapshot.display.resize(mdl::kDisplayKeyCapacity);
+        for (std::size_t i = 0; i < mdl::kDisplayKeyCapacity; ++i) {
+            const auto& key = model.displayKeys[i];
+            auto& saved = snapshot.display[i];
+            saved.frame = key.frame;
+            saved.previous = key.previous;
+            saved.next = key.next;
+            saved.visible = key.visible;
+            saved.allocated = key.allocated;
+            if (const auto* ik = mdl::IkStates(key))
+                saved.ik.assign(ik, ik + model.ikChainCount);
+            if (const auto* selectors = mdl::SelectorStates(key))
+                saved.selectors.assign(selectors, selectors + model.boneOrderCount);
+        }
+        snapshot.loadComplete = model.loadComplete;
+        if (model.ikChains) {
+            snapshot.ikEnabled.resize(model.ikChainCount);
+            for (std::uint32_t i = 0; i < model.ikChainCount; ++i)
+                snapshot.ikEnabled[i] = model.ikChains[i].enabled;
+        }
+        if (model.boneOrderTable)
+            snapshot.bindings.assign(model.boneOrderTable,
+                                     model.boneOrderTable + model.boneOrderCount);
+    }
+    return snapshot;
+}
+
+void WriteSideSnapshot(mdl::ModelRecord& model, const ModelKeySideSnapshot& snapshot) {
+    model.maxFrame = snapshot.maxFrame;
+    if (model.boneTable && snapshot.bonePhysics.size() == model.boneCount)
+        for (std::uint32_t i = 0; i < model.boneCount; ++i)
+            model.boneTable[i].physicsDisabled = snapshot.bonePhysics[i];
+    if (snapshot.morphKeys && model.morphKeys && !snapshot.morph.empty()) {
+        std::memcpy(model.morphKeys, snapshot.morph.data(),
+                    snapshot.morph.size() * sizeof(mdl::MorphKey));
+        if (model.morphs && snapshot.morphValues.size() == model.morphCount)
+            for (std::uint32_t i = 0; i < model.morphCount; ++i)
+                model.morphs[i].value = snapshot.morphValues[i];
+    }
+    if (snapshot.displayKeys && model.displayKeys && !snapshot.display.empty()) {
+        for (std::size_t i = 0; i < mdl::kDisplayKeyCapacity; ++i) {
+            auto& key = model.displayKeys[i];
+            const auto& saved = snapshot.display[i];
+            key.frame = saved.frame;
+            key.previous = saved.previous;
+            key.next = saved.next;
+            key.visible = saved.visible;
+            key.allocated = saved.allocated;
+            if (auto* ik = mdl::IkStates(key); ik && saved.ik.size() == model.ikChainCount)
+                std::memcpy(ik, saved.ik.data(), saved.ik.size());
+            if (auto* selectors = mdl::SelectorStates(key);
+                selectors && saved.selectors.size() == model.boneOrderCount)
+                std::memcpy(selectors, saved.selectors.data(),
+                            saved.selectors.size() * sizeof(mdl::BoneReference));
+        }
+        model.loadComplete = snapshot.loadComplete;
+        if (model.ikChains && snapshot.ikEnabled.size() == model.ikChainCount)
+            for (std::uint32_t i = 0; i < model.ikChainCount; ++i)
+                model.ikChains[i].enabled = snapshot.ikEnabled[i];
+        if (model.boneOrderTable && snapshot.bindings.size() == model.boneOrderCount)
+            std::memcpy(model.boneOrderTable, snapshot.bindings.data(),
+                        snapshot.bindings.size() * sizeof(mdl::BoneOrderEntry));
+    }
+}
+
+// Swap the live tracks with the snapshot stored for this ring slot. Used by
+// both undo and redo; a snapshot whose model/counts no longer match (model
+// replaced since) is dropped instead of applied.
+void SwapSideSnapshot(mdl::ModelRecord& model, int cursor) {
+    auto* snapshot = FindSideSnapshot(&model, cursor);
+    if (!snapshot || snapshot->model != &model)
+        return;
+    if (snapshot->boneCount != model.boneCount || snapshot->morphCount != model.morphCount ||
+        snapshot->ikChainCount != model.ikChainCount ||
+        snapshot->boneOrderCount != model.boneOrderCount) {
+        *snapshot = ModelKeySideSnapshot{};
+        return;
+    }
+    ModelKeySideSnapshot current =
+        CaptureSideSnapshot(model, snapshot->morphKeys, snapshot->displayKeys);
+    current.cursor = cursor;
+    WriteSideSnapshot(model, *snapshot);
+    *snapshot = std::move(current);
+}
+
 mdl::UndoRecord& AdvanceUndo(mdl::ModelRecord& model) {
     model.undoDirty = 1;
     model.redoDirty = 0;
     model.UndoCursor() = NextSlot(model.UndoCursor());
     model.LatestUndoCursor() = model.UndoCursor();
+    // The reused ring slot starts without a morph/display side snapshot;
+    // BeginModelKeyUndo stores one right after advancing.
+    ClearSideSnapshot(&model, static_cast<int>(model.UndoCursor()));
     return CurrentUndo(&model);
 }
 
@@ -313,6 +484,23 @@ void BeginBoneKeyInsertionUndo(mdl::ModelRecord& model, int frame, std::size_t c
     BeginBoneKeyUndo(model, frame, count * mdl::kUndoKeysPerInsertion);
 }
 
+void BeginModelKeyUndo(mdl::ModelRecord& model, int frame, std::size_t boneCapacity,
+                       bool morphKeys, bool displayKeys) {
+    // Capture before BeginBoneKeyUndo clears the key visit map; neither
+    // step mutates keys, so the snapshot is the pre-edit state either way.
+    ModelKeySideSnapshot snapshot = CaptureSideSnapshot(model, morphKeys, displayKeys);
+    BeginBoneKeyInsertionUndo(model, frame, boneCapacity);
+    if (morphKeys || displayKeys)
+        CurrentUndo(&model).operation = mdl::UndoOperation::BoneAndMorphKeys;
+    snapshot.cursor = static_cast<int>(model.UndoCursor());
+    if (auto* slot = FindSideSnapshot(&model, snapshot.cursor)) {
+        *slot = std::move(snapshot);
+    } else {
+        SideSnapshots().push_back(std::move(snapshot));
+    }
+    editor::EnableUndo(static_cast<HWND>(model.hwnd));
+}
+
 void RegisterSelectedBoneKeys(mdl::ModelRecord* model, int frame, int mode) {
     if (model == nullptr)
         return;
@@ -326,9 +514,7 @@ void RegisterSelectedBoneKeys(mdl::ModelRecord* model, int frame, int mode) {
             ++selectedCount;
     }
 
-    const HWND hwnd = static_cast<HWND>(model->hwnd);
-    editor::EnableUndo(hwnd);
-    BeginBoneKeyInsertionUndo(*model, frame, selectedCount);
+    BeginModelKeyUndo(*model, frame, static_cast<std::size_t>(selectedCount), false, false);
 
     mdl::ClearModelKeySelection(*model);
 
@@ -416,43 +602,26 @@ void DeleteMarkedModelKeys(mdl::ModelRecord* model, int frame) {
         if (morphKeys[i].allocated != 0)
             ++selectedMorphKeys;
     }
-    if (selectedBoneKeys != 0 || selectedMorphKeys != 0) {
-        const HWND hwnd = static_cast<HWND>(model->hwnd);
-        editor::EnableUndo(hwnd);
-        BeginBoneKeyUndo(*model, frame,
-                         static_cast<std::size_t>(selectedBoneKeys + selectedMorphKeys) *
-                             mdl::kUndoKeysPerInsertion);
-        // Snapshot every marked key plus both neighbours before deleting
-        // anything, so link rewrites / interpolation rebuilds cannot
-        // contaminate the saved copies. Morph entries follow the bone
-        // entries in the same buffer (UndoOperation::BoneAndMorphKeys).
+    int selectedDisplayKeys = 0;
+    for (std::size_t i = 0; i < mdl::kDisplayKeyCapacity; ++i) {
+        if (displayKeys[i].allocated != 0)
+            ++selectedDisplayKeys;
+    }
+    if (selectedBoneKeys != 0 || selectedMorphKeys != 0 || selectedDisplayKeys != 0) {
+        // Bone keys are snapshotted per displaced slot (marked key plus
+        // both neighbours, before deleting anything, so link rewrites /
+        // interpolation rebuilds cannot contaminate the saved copies);
+        // morph/display tracks are snapshotted whole by BeginModelKeyUndo.
+        // This also covers display-only deletions, which previously had
+        // no undo entry at all.
+        BeginModelKeyUndo(*model, frame, static_cast<std::size_t>(selectedBoneKeys),
+                          selectedMorphKeys != 0, selectedDisplayKeys != 0);
         for (std::size_t i = 0; i < mdl::kBoneKeyCapacity; ++i) {
             if (boneKeys[i].allocated == 0)
                 continue;
             AppendBoneKeyToUndo(model, static_cast<int>(i));
             AppendBoneKeyToUndo(model, static_cast<int>(boneKeys[i].previous));
             AppendBoneKeyToUndo(model, static_cast<int>(boneKeys[i].next));
-        }
-        if (selectedMorphKeys != 0) {
-            auto& undo = CurrentUndo(model);
-            undo.operation = mdl::UndoOperation::BoneAndMorphKeys;
-            bool visited[mdl::kMorphKeyCapacity] = {};
-            const auto appendMorph = [&](std::size_t index) {
-                if (visited[index])
-                    return;
-                visited[index] = true;
-                auto& entry = undo.keySnapshots[undo.recordCount + undo.reserved0];
-                entry.index = static_cast<std::int32_t>(index);
-                std::memcpy(&entry.key, &morphKeys[index], sizeof(mdl::MorphKey));
-                ++undo.reserved0;
-            };
-            for (std::size_t i = 0; i < mdl::kMorphKeyCapacity; ++i) {
-                if (morphKeys[i].allocated == 0)
-                    continue;
-                appendMorph(i);
-                appendMorph(morphKeys[i].previous);
-                appendMorph(morphKeys[i].next);
-            }
         }
     }
 
@@ -564,6 +733,7 @@ void UndoModelEdit(mdl::ModelRecord* model, std::int32_t& frame) {
                 std::memcpy(&inverse.key, &key, sizeof key);
                 std::memcpy(&key, &saved.key, sizeof key);
             }
+            SwapSideSnapshot(*model, cursor);
         }
 
         model->UndoCursor() = PreviousSlot(cursor);
@@ -601,6 +771,7 @@ void RedoModelEdit(mdl::ModelRecord* model, std::int32_t& frame) {
                 auto& key = model->morphKeys[undo.keySnapshots[slot].index];
                 std::memcpy(&key, &redo.keySnapshots[slot].key, sizeof key);
             }
+            SwapSideSnapshot(*model, cursor);
             frame = static_cast<int>(undo.frame);
             SetFrameEdit(model, frame);
         }

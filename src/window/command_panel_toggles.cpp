@@ -208,7 +208,7 @@ bool HandlePanelControl(MMDApp* app, HWND hwnd, std::uint16_t id) {
         if (app->AccessorySlot(idx) == nullptr) {
             break;
         }
-        editor::ClearGlobalKeySelection(*app);
+        editor::BeginGlobalKeyEdit(*app);
         SelectAccessoryTimelineTrack(idx);
         RegisterAccessoryKey(app, app->CurrentFrame(), idx);
         PanelPaint(app);

@@ -173,6 +173,7 @@ void DeleteBoneFrame(mdl::ModelRecord& model, std::uint32_t frame, bool autoInte
 void EditFrameLine(MMDApp& app, FrameGroup group, FrameEdit edit) {
     const auto frame = static_cast<std::uint32_t>(app.CurrentFrame());
     if (app.CameraMode()) {
+        editor::PushGlobalKeyUndo(app);
         if (group == FrameGroup::Bone) {
             if (edit == FrameEdit::Insert)
                 InsertFrame(app.CameraKeys(), 0, mdl::kTimelineKeyCapacity, frame,
@@ -205,11 +206,14 @@ void EditFrameLine(MMDApp& app, FrameGroup group, FrameEdit edit) {
                     BST_CHECKED;
                 DeleteBoneFrame(*model, frame, automatic);
             }
-        } else if (edit == FrameEdit::Insert) {
-            InsertFrame(model->morphKeys, model->morphCount, mdl::kMorphKeyCapacity, frame,
-                        model->maxFrame);
         } else {
-            DeleteFrame(model->morphKeys, model->morphCount, mdl::kMorphKeyCapacity, frame);
+            BeginModelKeyUndo(*model, static_cast<int>(frame), 0, true, false);
+            if (edit == FrameEdit::Insert) {
+                InsertFrame(model->morphKeys, model->morphCount, mdl::kMorphKeyCapacity, frame,
+                            model->maxFrame);
+            } else {
+                DeleteFrame(model->morphKeys, model->morphCount, mdl::kMorphKeyCapacity, frame);
+            }
         }
         SeekModelFrame(*model, static_cast<int>(frame), app.PlaybackPhysicsMode());
         PanelPaint(&app);

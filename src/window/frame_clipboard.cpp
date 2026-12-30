@@ -161,13 +161,14 @@ void PasteModelFrames(MMDApp& app, HWND hwnd, PasteMode mode) {
     TraceModelPaste("enter bone=%u morph=%u display=%u", counts.bones, counts.morphs,
                     counts.displays);
     app.SceneModified() = 1;
+    // One undo entry for the whole paste: bone keys per displaced slot,
+    // morph/display tracks snapshotted whole (normal paste only; mirror /
+    // selected-target paste bone keys only). Snapshot before clearing the
+    // selection so undo restores it.
+    BeginModelKeyUndo(model, frame, counts.bones,
+                      mode == PasteMode::Normal && counts.morphs != 0,
+                      mode == PasteMode::Normal && counts.displays != 0);
     mdl::ClearModelKeySelection(model);
-    if (counts.bones) {
-        editor::EnableUndo(hwnd);
-        BeginBoneKeyInsertionUndo(model, frame, counts.bones);
-    } else {
-        std::memset(model.keyVisitMap, 0, sizeof model.keyVisitMap);
-    }
     // Resolve names through a local index instead of a linear scan per
     // record. SelectedTarget pastes onto the selected bone and needs no
     // name lookup. Mirror resolution (opposite bone, else same name) is

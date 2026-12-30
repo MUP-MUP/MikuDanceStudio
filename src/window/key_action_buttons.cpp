@@ -238,8 +238,7 @@ void ReleasePhysics(MMDApp& app) {
 
     // Undo snapshot first: it captures the current pose of every bone,
     // so Ctrl+Z restores both the keys and the pre-release pose.
-    editor::EnableUndo(app.MainWindow());
-    BeginBoneKeyInsertionUndo(*model, frame, targets.size());
+    BeginModelKeyUndo(*model, frame, targets.size(), false, false);
     mdl::ClearModelKeySelection(*model);
     ResetBoneKeyCursor(model);
 
@@ -341,11 +340,14 @@ void PasteToTarget(MMDApp& app) {
 
     const int frame = app.CurrentFrame();
     app.SceneModified() = 1;
+    // One undo entry covering bone and morph pastes (morph track is
+    // snapshotted whole); snapshot before clearing the selection.
+    BeginModelKeyUndo(*model, frame,
+                      counts.bones != 0 ? counts.bones * bones.size() : 0,
+                      counts.morphs != 0, false);
     mdl::ClearModelKeySelection(*model);
     bool ok = true;
     if (counts.bones != 0) {
-        editor::EnableUndo(app.MainWindow());
-        BeginBoneKeyInsertionUndo(*model, frame, counts.bones * bones.size());
         ResetBoneKeyCursor(model);
         for (const int bone : bones) {
             for (std::uint32_t i = 0; i < counts.bones && ok; ++i) {
@@ -508,6 +510,10 @@ void ApplyExternalParent(MMDApp& app) {
 
     const int previousModel = binding->linkedModel;
     const int previousBone = binding->linkedBone;
+    // Undo entry on the child model: display track + bindings snapshot
+    // before the binding changes (covers both the register-key and the
+    // current-state-only paths; undo applies while the child is selected).
+    BeginModelKeyUndo(*childModel, app.CurrentFrame(), 0, false, true);
     binding->linkedModel = app.SelectedModelSlot();
     binding->linkedBone = parentBone;
     app.SceneModified() = 1;

@@ -246,6 +246,8 @@ void OutsideParentDialog::FinishRegistration(bool pose) {
 void OutsideParentDialog::RegisterBindings() {
     auto& model = *app_.SelectedModel();
     app_.SceneModified() = 1;
+    // Snapshot display track + current bindings before overwriting them.
+    BeginModelKeyUndo(model, app_.CurrentFrame(), 0, false, true);
     mdl::ClearModelKeySelection(model);
     std::copy(bindings_.begin(), bindings_.end(), model.boneOrderTable);
     RegisterDisplayKeyCurrent(&model, app_.CurrentFrame());

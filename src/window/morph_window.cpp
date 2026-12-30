@@ -424,6 +424,7 @@ void RegisterRowKey(int poolRow) {
     if (morph < 0 || static_cast<unsigned>(morph) >= model->morphCount)
         return;
     g_app->SceneModified() = 1;
+    BeginModelKeyUndo(*model, g_app->CurrentFrame(), 0, true, false);
     mdl::ClearModelKeySelection(*model);
     RegisterMorphKeyCurrent(model, morph, g_app->CurrentFrame());
     g_app->LastRegisteredFrame() = std::max(g_app->LastRegisteredFrame(), model->maxFrame);

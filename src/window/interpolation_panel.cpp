@@ -17,6 +17,7 @@
 #include "mikudancestudio/panel_controls.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
 #include "../model/interpolation_curve.hpp"
+#include "edit_history.hpp"
 
 namespace mikudancestudio {
 namespace {
@@ -245,7 +246,9 @@ void BeginInterpolationDrag(MMDApp& app, int x, int y, int bottom) {
     const auto handle = HitHandle(app.state, x, y, bottom);
     if (handle == InterpolationControlPoint::None)
         return;
-    if (auto* model = app.SelectedModel())
+    if (app.CameraMode())
+        editor::PushGlobalKeyUndo(app);
+    else if (auto* model = app.SelectedModel())
         SnapshotSelectedKeysForUndo(model, app.CurrentFrame());
     app.DraggedInterpolationPoint() = handle;
 }
@@ -300,7 +303,9 @@ void ApplyInterpolationCurve(MMDApp& app, CurveSource source) {
     if (selected < 0)
         return;
     app.SceneModified() = 1;
-    if (!app.CameraMode() && app.SelectedModel())
+    if (app.CameraMode())
+        editor::PushGlobalKeyUndo(app);
+    else if (app.SelectedModel())
         SnapshotSelectedKeysForUndo(app.SelectedModel(), app.CurrentFrame());
     VisitSelection(app, selected, [&](auto& key, Channels channels) {
         for (int c = channels.first; c < channels.end; ++c) {

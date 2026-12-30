@@ -882,6 +882,7 @@ void RegisterBlinking(MMDApp& app) {
     model = app.SelectedModel();
     if (!model || blink >= model->morphCount)
         return;
+    BeginModelKeyUndo(*model, app.CurrentFrame(), 0, true, false);
     const auto registerKey = [&](std::uint32_t frame, float weight) {
         model->morphs[blink].value = weight;
         RegisterMorphKeyCurrent(model, blink, frame);
@@ -923,6 +924,7 @@ void RegisterAllMorphFrames(MMDApp& app) {
     if (!model)
         return;
     app.SceneModified() = 1;
+    BeginModelKeyUndo(*model, app.CurrentFrame(), 0, true, false);
     mdl::ClearModelKeySelection(*model);
     for (std::uint32_t i = 0; i < model->morphCount; ++i) {
         RegisterMorphKeyCurrent(model, i, app.CurrentFrame());

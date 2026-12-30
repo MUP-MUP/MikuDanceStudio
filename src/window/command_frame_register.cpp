@@ -74,6 +74,7 @@ void StepMorph(mdl::ModelRecord& model, HWND window, const panel::MorphRow& row,
 void RegisterMorph(MMDApp& app, int lane) {
     app.SceneModified() = 1;
     if (auto* model = app.SelectedModel()) {
+        BeginModelKeyUndo(*model, app.CurrentFrame(), 0, true, false);
         mdl::ClearModelKeySelection(*model);
         RegisterMorphKeyCurrent(model, model->selectedMorphs[lane], app.CurrentFrame());
         if (app.LastRegisteredFrame() < model->maxFrame)
