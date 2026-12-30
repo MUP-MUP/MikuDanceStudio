@@ -164,8 +164,6 @@ void SaveSafeSettings(MMDApp& app) {
     }
 }
 
-void SyncCustomMenuChecks(MMDApp* app);
-
 // ---- 表情確認 (face check) ----
 // Toggle: snapshot the edit camera, lock onto the selected model's head
 // bone (front, fixed distance; follow happens in SetupFrameWorldTransform).
