@@ -84,6 +84,14 @@ bool RegisterMorphKeyFromRecord(mdl::ModelRecord*, const mdl::MorphClipboardReco
     morph = record;
     return true;
 }
+bool RegisterBoneKeyAt(mdl::ModelRecord* model, mdl::BoneClipboardRecord& record, int frameOffset,
+                       int) {
+    return RegisterBoneKey(model, record, frameOffset, 0);
+}
+bool RegisterMorphKeyAt(mdl::ModelRecord* model, const mdl::MorphClipboardRecord& record,
+                        int frameOffset, int) {
+    return RegisterMorphKeyFromRecord(model, record, frameOffset);
+}
 bool RegisterDisplayKeyFromRecord(mdl::ModelRecord*, int, unsigned char visible, int count,
                                   const mdl::IkClipboardState* states, int,
                                   const mdl::SelectorClipboardState*, int) {

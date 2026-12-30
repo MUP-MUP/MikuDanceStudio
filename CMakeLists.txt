@@ -404,7 +404,7 @@ include(CTest)
 if(BUILD_TESTING)
     option(MIKUDANCESTUDIO_STRICT_PHYSICS_PARITY
         "Register historical MMD bitwise physics checks for the upstream Bullet build" OFF)
-    add_executable(vmd_record_decode_test tests/vmd_record_decode_test.cpp src/io/vmd_load.cpp src/model/key_registrars.cpp)
+    add_executable(vmd_record_decode_test tests/vmd_record_decode_test.cpp src/io/vmd_load.cpp)
     target_include_directories(vmd_record_decode_test PRIVATE include)
     target_link_libraries(vmd_record_decode_test PRIVATE user32 D3DXRuntime)
     add_test(NAME vmd_record_decode COMMAND vmd_record_decode_test)
