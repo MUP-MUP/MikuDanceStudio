@@ -35,6 +35,9 @@
 #include "morph_window.hpp"
 #include "shortcut_dialog.hpp"
 #include "settings_path.hpp"
+#include "mikudancestudio/bone_overlay_settings.hpp"
+#include "mikudancestudio/view_preset_fov.hpp"
+#include "mikudancestudio/motion_files.hpp"
 
 namespace mikudancestudio {
 namespace {
@@ -1472,6 +1475,15 @@ void SetupCustomMenus(MMDApp* app) {
             break;
         }
     }
+    // モーション読込（リターゲット） directly under モーションデータ読込 (209).
+    for (int i = 0; i < GetMenuItemCount(newFile); ++i) {
+        if (GetMenuItemID(newFile, i) == MDS_CMD_LOAD_MOTION) {
+            InsertMenuW(newFile, static_cast<UINT>(i + 1), MF_BYPOSITION | MF_STRING,
+                        MDS_CMD_LOAD_MOTION_RETARGET,
+                        english ? L"Load motion (retarget)" : L"モーション読込（リターゲット）");
+            break;
+        }
+    }
     // 位置・角度初期化 under the existing rotation reset (302).
     for (int i = 0; i < GetMenuItemCount(newEdit); ++i) {
         if (GetMenuItemID(newEdit, i) == MDS_CMD_RESET_BONE_CAMERA_ROTATION) {
@@ -1914,6 +1926,9 @@ void RefreshModelLocationMenu(MMDApp* app) {
 struct SettingsDialogState {
     MMDApp* app = nullptr;
     HWND folderEdit = nullptr;
+    HWND boneThicknessEdit = nullptr;
+    HWND boneMarkerEdit = nullptr;
+    HWND viewFovEdit = nullptr;
     bool accepted = false;
 };
 
@@ -1963,12 +1978,55 @@ LRESULT CALLBACK SettingsDialogProc(HWND hwnd, UINT message, WPARAM wParam,
                         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 142, 80,
                         24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(1003)),
                         instance, nullptr);
+        LoadBoneOverlaySettings();
+        CreateWindowExW(0, L"STATIC",
+                        english ? L"Bone overlay (world-size, %)" : L"ボーン表示（モデル基準サイズ、%）",
+                        WS_CHILD | WS_VISIBLE, 12, 186, 360, 18, hwnd, nullptr, instance,
+                        nullptr);
+        CreateWindowExW(0, L"STATIC",
+                        english ? L"Bone thickness" : L"ボーンの太さ",
+                        WS_CHILD | WS_VISIBLE, 12, 212, 160, 18, hwnd, nullptr, instance,
+                        nullptr);
+        wchar_t percent[32] = {};
+        swprintf_s(percent, L"%d", static_cast<int>(BoneThicknessMultiplier() * 100.0f + 0.5f));
+        state->boneThicknessEdit = CreateWindowExW(
+            WS_EX_CLIENTEDGE, L"EDIT", percent,
+            WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, 180, 208, 70,
+            24, hwnd, nullptr, instance, nullptr);
+        CreateWindowExW(0, L"STATIC",
+                        english ? L"Marker size (circle/square)" : L"マーカーの大きさ（円・四角）",
+                        WS_CHILD | WS_VISIBLE, 12, 244, 160, 18, hwnd, nullptr, instance,
+                        nullptr);
+        swprintf_s(percent, L"%d", static_cast<int>(BoneMarkerMultiplier() * 100.0f + 0.5f));
+        state->boneMarkerEdit = CreateWindowExW(
+            WS_EX_CLIENTEDGE, L"EDIT", percent,
+            WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, 180, 240, 70,
+            24, hwnd, nullptr, instance, nullptr);
+        CreateWindowExW(0, L"STATIC",
+                        english ? L"(25-300, 100 = default)" : L"（25〜300、100が標準）",
+                        WS_CHILD | WS_VISIBLE, 262, 244, 200, 18, hwnd, nullptr, instance,
+                        nullptr);
+        LoadViewPresetFov();
+        CreateWindowExW(0, L"STATIC",
+                        english ? L"Viewpoint preset FOV (degrees)"
+                                : L"視点切替時の視野角（度）",
+                        WS_CHILD | WS_VISIBLE, 12, 276, 200, 18, hwnd, nullptr,
+                        instance, nullptr);
+        swprintf_s(percent, L"%d", static_cast<int>(ViewPresetFov() + 0.5f));
+        state->viewFovEdit = CreateWindowExW(
+            WS_EX_CLIENTEDGE, L"EDIT", percent,
+            WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, 220, 272,
+            70, 24, hwnd, nullptr, instance, nullptr);
+        CreateWindowExW(0, L"STATIC",
+                        english ? L"(1-125, default 30)" : L"（1〜125、標準30）",
+                        WS_CHILD | WS_VISIBLE, 300, 276, 160, 18, hwnd, nullptr,
+                        instance, nullptr);
         CreateWindowExW(0, L"BUTTON", L"OK",
-                        WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 292, 180,
+                        WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 292, 316,
                         80, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)),
                         instance, nullptr);
         CreateWindowExW(0, L"BUTTON", english ? L"Cancel" : L"キャンセル",
-                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 180, 80,
+                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 316, 80,
                         26, hwnd,
                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), instance,
                         nullptr);
@@ -1987,18 +2045,41 @@ LRESULT CALLBACK SettingsDialogProc(HWND hwnd, UINT message, WPARAM wParam,
     }
     if (message == WM_COMMAND && state) {
         const int id = LOWORD(wParam);
-        if (id == 1001) { // browse folder
-            wchar_t folder[MAX_PATH] = {};
-            BROWSEINFOW browse{};
-            browse.hwndOwner = hwnd;
-            browse.lpszTitle = state->app->EnglishUI()
-                                   ? L"Alembic default save folder"
-                                   : L"Alembicのデフォルト保存先";
-            browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-            if (PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&browse)) {
-                if (SHGetPathFromIDListW(pidl, folder))
-                    SetWindowTextW(state->folderEdit, folder);
-                CoTaskMemFree(pidl);
+        if (id == 1001) { // browse folder (modern Explorer-style picker)
+            IFileOpenDialog* dialog = nullptr;
+            if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                                           CLSCTX_INPROC_SERVER,
+                                           IID_PPV_ARGS(&dialog)))) {
+                DWORD options = 0;
+                dialog->GetOptions(&options);
+                dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM |
+                                   FOS_PATHMUSTEXIST);
+                dialog->SetTitle(state->app->EnglishUI()
+                                     ? L"Alembic default save folder"
+                                     : L"Alembicのデフォルト保存先");
+                wchar_t current[1024] = {};
+                GetWindowTextW(state->folderEdit, current,
+                               static_cast<int>(_countof(current)));
+                if (current[0]) {
+                    IShellItem* folderItem = nullptr;
+                    if (SUCCEEDED(SHCreateItemFromParsingName(
+                            current, nullptr, IID_PPV_ARGS(&folderItem)))) {
+                        dialog->SetFolder(folderItem);
+                        folderItem->Release();
+                    }
+                }
+                if (SUCCEEDED(dialog->Show(hwnd))) {
+                    IShellItem* result = nullptr;
+                    if (SUCCEEDED(dialog->GetResult(&result))) {
+                        PWSTR path = nullptr;
+                        if (SUCCEEDED(result->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                            SetWindowTextW(state->folderEdit, path);
+                            CoTaskMemFree(path);
+                        }
+                        result->Release();
+                    }
+                }
+                dialog->Release();
             }
             return 0;
         }
@@ -2015,6 +2096,28 @@ LRESULT CALLBACK SettingsDialogProc(HWND hwnd, UINT message, WPARAM wParam,
             wchar_t text[1024] = {};
             GetWindowTextW(state->folderEdit, text, static_cast<int>(_countof(text)));
             files::SetAlembicDefaultFolder(*state->app, text);
+            const auto percentValue = [](HWND edit, float fallback) {
+                wchar_t buffer[32] = {};
+                GetWindowTextW(edit, buffer, static_cast<int>(_countof(buffer)));
+                const int value = _wtoi(buffer);
+                return value > 0 ? std::clamp(value / 100.0f, 0.25f, 3.0f) : fallback;
+            };
+            BoneThicknessMultiplier() =
+                percentValue(state->boneThicknessEdit, BoneThicknessMultiplier());
+            BoneMarkerMultiplier() =
+                percentValue(state->boneMarkerEdit, BoneMarkerMultiplier());
+            SaveBoneOverlaySettings();
+            {
+                wchar_t buffer[32] = {};
+                GetWindowTextW(state->viewFovEdit, buffer,
+                               static_cast<int>(_countof(buffer)));
+                const int value = _wtoi(buffer);
+                if (value > 0) {
+                    ViewPresetFov() =
+                        static_cast<float>(std::clamp(value, 1, 125));
+                    SaveViewPresetFov();
+                }
+            }
             state->accepted = true;
             DestroyWindow(hwnd);
             return 0;
@@ -2054,7 +2157,7 @@ void ShowSettingsDialog(MMDApp* app) {
         WS_EX_DLGMODALFRAME, L"MdsSettingsDialog",
         app->EnglishUI() ? L"Settings" : L"設定",
         WS_POPUP | WS_CAPTION | WS_SYSMENU, parentRect.left + 200,
-        parentRect.top + 200, 492, 250, parent, nullptr, instance, &state);
+        parentRect.top + 200, 492, 386, parent, nullptr, instance, &state);
     if (!dialog)
         return;
     EnableWindow(parent, FALSE);
@@ -2088,6 +2191,24 @@ bool HandleCustomMenuCommand(MMDApp* app, int id) {
         CheckDlgButton(app->MainWindow(), panel::kCenterPlayButton,
                        IsDlgButtonChecked(app->MainWindow(), panel::kPlayButton));
         return false;
+    }
+    if (id == MDS_CMD_LOAD_MOTION_RETARGET) {
+        wchar_t path[MAX_PATH] = {};
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = app->MainWindow();
+        dialog.lpstrFilter = L"Vocaloid Motion Data files(*.vmd)\0*.vmd\0All files(*.*)\0*.*\0";
+        dialog.lpstrFile = path;
+        dialog.nMaxFile = MAX_PATH;
+        dialog.lpstrTitle = app->EnglishUI() ? L"Load motion (retarget)"
+                                             : L"モーション読込（リターゲット）";
+        dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+        if (GetOpenFileNameW(&dialog)) {
+            LoadVmdMotionRetarget(*app, path);
+            app->SceneModified() = 1;
+            app->PhysicsResetPending() = 1;
+        }
+        return true;
     }
     if (id == MDS_CMD_SETTINGS) {
         ShowSettingsDialog(app);

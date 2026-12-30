@@ -213,6 +213,22 @@ void DrawTrackBackground(MMDApp* app, HDC panel) {
     };
     drawRows(1, UiThemeColor::PanelHeader);
     drawRows(0, UiThemeColor::PanelBody);
+    // Selected track rows: brighter teal-tinted fill matching the UI
+    // accent, plus a solid accent bar at the grid's left edge, so the
+    // selected bone/morph row stands out from the alternating stripes.
+    {
+        static const HBRUSH fill = CreateSolidBrush(RGB(0x1E, 0x4D, 0x45));
+        static const HBRUSH bar = CreateSolidBrush(RGB(0x2D, 0xD4, 0xBF));
+        for (int row = 0; row < kTimelineHitGridStride; ++row) {
+            if (!app->PanelRowFlags()[row])
+                continue;
+            const int y = kGridTopY + row * kTimelineTrackRowHeight;
+            RECT fillRect{kListLeft, y, listW, y + kTimelineTrackRowHeight};
+            FillRect(panel, &fillRect, fill);
+            RECT barRect{kListLeft, y, kListLeft + 3, y + kTimelineTrackRowHeight};
+            FillRect(panel, &barRect, bar);
+        }
+    }
 }
 
 void DrawTimelineRuler(MMDApp* app, HDC panel, int scroll, int columns) {

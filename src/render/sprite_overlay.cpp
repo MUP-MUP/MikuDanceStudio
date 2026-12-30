@@ -17,6 +17,8 @@
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/screen_vertex.hpp"
 #include "overlay_batch.hpp"
+#include "mikudancestudio/bone_overlay_settings.hpp"
+#include <vector>
 
 namespace mikudancestudio {
 namespace {
@@ -182,6 +184,22 @@ struct BoneOverlay {
     ViewportEditMode editMode;
     int physicsMode;
     float scale;
+    // Per-bone clip w (approx. view depth) from Project(), used to size
+    // markers/lines in world units instead of fixed screen pixels.
+    mutable std::vector<float> depths;
+
+    // Screen-size factor keeping the overlay a constant size relative
+    // to the model: at the reference depth (typical MMD camera
+    // distance) the factor is 1, closer bones draw larger, farther
+    // bones smaller, matching the model's own perspective scaling.
+    float DepthFactor(int index) const {
+        if (index < 0 || index >= static_cast<int>(depths.size()))
+            return 1.0f;
+        const float w = depths[index];
+        if (!(w > 0.0f))
+            return 1.0f;
+        return std::clamp(45.0f / w, 0.15f, 6.0f);
+    }
 
     bool HasOffset(const mdl::BoneRecord& bone) const {
         return model.physicsMode == 2 && !(bone.flags & mdl::kBoneFlagTailIsBone);
@@ -215,11 +233,13 @@ struct BoneOverlay {
         app.ViewportToolCenterX() = app.ViewportToolCenterY() = kOffscreenBone;
         app.state.selectedClipW = 0.0f;
         const RECT viewport = app.ViewportRect();
+        depths.assign(model.boneCount, 0.0f);
         for (int index = 0; index < static_cast<int>(model.boneCount); ++index) {
             auto& bone = model.boneTable[index];
             const auto pose = d3dx::LoadMatrix(bone.matInit);
             const float w = ProjectBonePoint(bone.position, pose, world, viewProjection, viewport,
                                              bone.screenX, bone.screenY);
+            depths[index] = w;
             if (index == model.selectedBone) {
                 app.ViewportToolCenterX() = bone.screenX;
                 app.ViewportToolCenterY() = bone.screenY;
@@ -231,12 +251,14 @@ struct BoneOverlay {
         }
     }
 
-    void AppendMarker(OverlayBatch& batch, const mdl::BoneRecord& bone, MarkerState state) const {
+    void AppendMarker(OverlayBatch& batch, int index, const mdl::BoneRecord& bone,
+                      MarkerState state) const {
         const auto row = MarkerFor(bone, state);
         if (row.bottom == 0)
             return;
         float left, top, right, bottom;
-        BoneMarkerBounds(bone.screenX, bone.screenY, scale, &left, &top, &right, &bottom);
+        const float markerScale = scale * DepthFactor(index) * BoneMarkerMultiplier();
+        BoneMarkerBounds(bone.screenX, bone.screenY, markerScale, &left, &top, &right, &bottom);
         batch.Append(left, top, right, bottom, 0.46414399f, row.top, 0.49874699f, row.bottom);
     }
 
@@ -255,12 +277,12 @@ struct BoneOverlay {
             } else if (Filtered(bone)) {
                 continue;
             }
-            AppendMarker(batch, bone, state);
+            AppendMarker(batch, index, bone, state);
         }
         if (HasSelection()) {
             const auto& bone = model.boneTable[model.selectedBone];
             if ((bone.flags & mdl::kBoneFlagVisible) && !(physicsMode == 2 && Filtered(bone)))
-                AppendMarker(batch, bone, MarkerState::Selected);
+                AppendMarker(batch, model.selectedBone, bone, MarkerState::Selected);
         }
     }
 
@@ -280,8 +302,8 @@ struct BoneOverlay {
         }
     }
 
-    void DrawBone(LineVertex*& out, UINT& count, const mdl::BoneRecord& bone, D3DCOLOR color,
-                  bool useOffset) const {
+    void DrawBone(LineVertex*& out, UINT& count, int index, const mdl::BoneRecord& bone,
+                  D3DCOLOR color, bool useOffset) const {
         if (count + 2 > kLineCapacity)
             return;
         int x = bone.tailScreenX;
@@ -294,7 +316,8 @@ struct BoneOverlay {
             y = model.boneTable[linked].screenY;
         }
         if (x != kOffscreenBone && y != kOffscreenBone &&
-            AppendBoneV(out, bone.screenX, bone.screenY, x, y, scale, color))
+            AppendBoneV(out, bone.screenX, bone.screenY, x, y,
+                        scale * DepthFactor(index) * BoneThicknessMultiplier(), color))
             count += 2;
     }
 
@@ -316,7 +339,7 @@ struct BoneOverlay {
             }
             const auto color = LineColor(i, matches != 0);
             for (int n = 0; n < std::max(matches, 1) && count + 2 <= kLineCapacity; ++n)
-                DrawBone(out, count, bone, color, HasOffset(bone));
+                DrawBone(out, count, i, bone, color, HasOffset(bone));
         }
 
         for (int j = 0; j < chainCount && count < kLineCapacity; ++j) {
@@ -356,7 +379,7 @@ struct BoneOverlay {
         if (HasSelection()) {
             const auto& bone = model.boneTable[model.selectedBone];
             if (LineVisible(bone))
-                DrawBone(out, count, bone, 0xFFFF3232u, false);
+                DrawBone(out, count, model.selectedBone, bone, 0xFFFF3232u, false);
         }
         DumpVertexBatch("line", data, count - incoming, kLineBytes);
         buffer->Unlock();
@@ -465,6 +488,7 @@ void PrepareFrameSpriteOverlay(MMDApp* app) {
     if (!batch)
         return;
 
+    LoadBoneOverlaySettings();
     auto* renderer = app->Renderer();
     const float scale = renderer ? renderer->viewScale : 1.0f;
     if (!app->PlaybackActive()) {

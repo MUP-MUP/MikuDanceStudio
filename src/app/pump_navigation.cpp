@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
+#include <commctrl.h> // TBM_SETPOS
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
 #include "mikudancestudio/view_preset_angles.hpp"
+#include "mikudancestudio/view_preset_fov.hpp"
 
 #include "pump_input.hpp"
 #include "../render/camera.hpp"
@@ -499,6 +501,17 @@ void ConsumeMiddleButtonPan(MMDApp* app) {
 void ApplyViewPreset(MMDApp& app, ViewPreset preset) {
     if (IsEditingCameraFollowTarget(app))
         return;
+    // Viewpoint presets reset the FOV (camera keyframes may have changed
+    // it); the angle is configurable in 設定 (default 30).
+    LoadViewPresetFov();
+    app.CameraFov() = ViewPresetFov();
+    if (HWND window = app.MainWindow()) {
+        SendDlgItemMessageA(window, panel::kFovSlider, TBM_SETPOS, TRUE,
+                            static_cast<int>(app.CameraFov()));
+        char text[16] = {};
+        sprintf_s(text, "%3d", static_cast<int>(app.CameraFov()));
+        SetDlgItemTextA(window, panel::kFovEdit, text);
+    }
 
     float pitch = 0.0f, yaw = 0.0f;
     switch (preset) {
