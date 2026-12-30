@@ -65,6 +65,7 @@ void LayoutTimelineControls(HWND hwnd, int side, int bottom) {
         {panel::kDeleteRedundantKeysButton, 80},  // 不要キー削除
         {panel::kThinKeysButton, 76},             // キー間引き
         {panel::kBoneDisableButton, 68},          // ボーン無効
+        {panel::kCameraPipButton, 76},            // カメラ小窓
     };
     int customRight = side - 27;
     for (int i = static_cast<int>(sizeof(kCustomButtons) / sizeof(kCustomButtons[0])) - 1; i >= 0; --i) {

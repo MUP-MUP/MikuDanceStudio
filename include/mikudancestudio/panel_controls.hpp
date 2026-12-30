@@ -61,6 +61,7 @@ constexpr int kPasteToTargetButton = 906;       // custom: 対象へペースト
 constexpr int kExternalParentRecordButton = 907; // custom: 外部親1 (record child)
 constexpr int kExternalParentApplyButton = 908;  // custom: 外部親2 (apply parent)
 constexpr int kMorphWindowButton = 909;          // custom: モーフ窓 (morph window)
+constexpr int kCameraPipButton = 910;            // custom: カメラ小窓 toggle
 constexpr int kRangeStartEdit = 425;     // 0x1A9 range-select start edit (mirror of dialog 686)
 constexpr int kRangeStopEdit = 426;      // 0x1AA range-select stop edit (mirror of dialog 687)
 constexpr int kTimelineVScroll = 427;    // 0x1AB timeline vertical scrollbar

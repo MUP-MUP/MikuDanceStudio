@@ -720,6 +720,7 @@ public:
     PhysicsScene*& Physics() { return reinterpret_cast<PhysicsScene*&>(state.physicsScene); }
     wchar_t* ExeDir() { return state.exeDir; }
     unsigned char& EnglishUI() { return state.englishUI; } // 658252
+    unsigned char EnglishUI() const { return state.englishUI; }
 
     // User directory names (wchar_t[1000] each, 0x0047A5B0)
     wchar_t* DirModel() { return state.dirModel; }

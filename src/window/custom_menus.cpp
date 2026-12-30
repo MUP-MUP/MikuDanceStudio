@@ -970,6 +970,9 @@ void SyncCustomMenuChecks(MMDApp* app) {
     if (HWND button = GetDlgItem(app->MainWindow(), panel::kBoneDisableButton))
         SendMessageW(button, BM_SETCHECK,
                      BoneAnimationDisabled() ? BST_CHECKED : BST_UNCHECKED, 0);
+    if (HWND button = GetDlgItem(app->MainWindow(), panel::kCameraPipButton))
+        SendMessageW(button, BM_SETCHECK,
+                     g_cameraPipEnabled ? BST_CHECKED : BST_UNCHECKED, 0);
     if (g_viewMenu) {
         CheckMenuItem(g_viewMenu, MDS_CMD_TOGGLE_CAMERA_PIP,
                       MF_BYCOMMAND | (g_cameraPipEnabled ? MF_CHECKED : MF_UNCHECKED));
@@ -1211,6 +1214,7 @@ void SetupCustomMenus(MMDApp* app) {
         const wchar_t* en;
         const wchar_t* tipJp;
         const wchar_t* tipEn;
+        bool toggle = false; // push-like checkbox: checked paints teal
     } kKeyButtons[] = {
         {panel::kMorphWindowButton, L"モーフ窓", L"Morphs",
          L"表情モーフウィンドウを開く（検索・グループ絞り込み・スライダー）",
@@ -1235,6 +1239,9 @@ void SetupCustomMenus(MMDApp* app) {
          L"Make the selected bone the external parent of the recorded bone"},
         {panel::kDeleteRedundantKeysButton, L"不要キー削除", L"Redundant", nullptr, nullptr},
         {panel::kThinKeysButton, L"キー間引き", L"Thin keys", nullptr, nullptr},
+        {panel::kCameraPipButton, L"カメラ小窓", L"Cam PiP",
+         L"カメラ小窓の表示／非表示（表示メニューのカメラ小窓と同じ）",
+         L"Toggle the camera PiP (same as View > Camera PiP)", true},
     };
     // One shared tooltip control for the custom row.
     static HWND tooltip = nullptr;
@@ -1251,7 +1258,9 @@ void SetupCustomMenus(MMDApp* app) {
         if (!button) {
             button = CreateWindowExW(
                 0, L"BUTTON", english ? spec.en : spec.jp,
-                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 76, 18, window,
+                WS_CHILD | WS_VISIBLE |
+                    (spec.toggle ? (BS_AUTOCHECKBOX | BS_PUSHLIKE) : BS_PUSHBUTTON),
+                0, 0, 76, 18, window,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(spec.id)),
                 static_cast<HINSTANCE>(app->HInstance()), nullptr);
             if (button) {
@@ -1270,6 +1279,16 @@ void SetupCustomMenus(MMDApp* app) {
         }
     }
     EnumChildWindows(window, DarkenChild, 0);
+    // The buttons above are created at 0,0, but SetupCustomMenus runs
+    // after SetWindowPlacement already delivered the startup WM_SIZE,
+    // so that layout ran before they existed. Lay out once now (same
+    // bracket as WM_SIZE); otherwise they sit at the viewport's
+    // top-left until the next resize or model load. Sync first so the
+    // ボーン無効 / カメラ小窓 toggle checks match their state.
+    SyncCustomMenuChecks(app);
+    app->WindowLayoutReady() = 0;
+    HandleWindowSize(app);
+    app->WindowLayoutReady() = 1;
     InvalidateRect(window, nullptr, TRUE);
 }
 
@@ -1497,7 +1516,7 @@ bool HandleCustomMenuCommand(MMDApp* app, int id) {
         InvalidateRect(app->MainWindow(), nullptr, FALSE);
         return true;
     }
-    if (id == MDS_CMD_TOGGLE_CAMERA_PIP) {
+    if (id == MDS_CMD_TOGGLE_CAMERA_PIP || id == panel::kCameraPipButton) {
         g_cameraPipEnabled = !g_cameraPipEnabled;
         SyncCustomMenuChecks(app);
         InvalidateRect(app->MainWindow(), nullptr, FALSE);
