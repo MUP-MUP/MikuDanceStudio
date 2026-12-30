@@ -203,7 +203,7 @@ void DrawTrackBackground(MMDApp* app, HDC panel) {
         for (int row = first; row < kTimelineHitGridStride; row += 2) {
             if (app->PanelRowFlags()[row]) {
                 const int y = kGridTopY + row * kTimelineTrackRowHeight;
-                Rectangle(panel, kListLeft, y, listW, y + kTimelineTrackRowHeight - 1);
+                Rectangle(panel, kListLeft, y, listW, y + kTimelineTrackRowHeight);
             }
         }
         SelectObject(panel, oldPen);

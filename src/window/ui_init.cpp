@@ -287,10 +287,10 @@ bool CreateUIControls(MMDApp* app, HWND hwnd) {
              Rectangle(dc, 1, 0xF, 0x5A, h); // 0x466F3C
              Rectangle(dc, 0x5A, 1, w, 0xF); // 0x466F56
          });
-    fill(s.ThemeColor(UiThemeColor::RowBand), // row bands
+    fill(s.ThemeColor(UiThemeColor::RowBand), // row bands (16px rows)
          [](HDC dc, int w, int h) {
-             for (int i = 0xF; i + 0xF < h; i += 0x1C) // 0x466FE4
-                 Rectangle(dc, 1, i, 0x5A, i + 0xF);
+             for (int i = 16; i < h; i += 32)
+                 Rectangle(dc, 1, i, 0x5A, i + 16);
          });
 
     // ---- 0x467023..0x46725F: remaining palette fills and grid lines -------
@@ -298,14 +298,14 @@ bool CreateUIControls(MMDApp* app, HWND hwnd) {
                    s.ThemeColor(UiThemeColor::ControlDark), 0.08281938f),
          [](HDC dc, int, int) { Rectangle(dc, 0, 0, 0x59, 0xF); });
     fill(s.ThemeColor(UiThemeColor::TimelineRows), [](HDC dc, int w, int h) {
-        for (int y = 0xF; y < h; y += 0x1C)
-            Rectangle(dc, 0x5B, y, w, y + 0xF);
+        for (int y = 16; y < h; y += 32)
+            Rectangle(dc, 0x5B, y, w, y + 16);
     });
 
     auto drawRows = [&](COLORREF color, int x0, int x1) {
         HPEN rowPen = CreatePen(PS_SOLID, 1, color);
         HGDIOBJ previous = SelectObject(scratch, rowPen);
-        for (int y = 0xF; y < bbH; y += 0xE) {
+        for (int y = 16; y < bbH; y += 16) {
             MoveToEx(scratch, x0, y, nullptr);
             LineTo(scratch, x1, y);
         }

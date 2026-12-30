@@ -49,30 +49,30 @@ void LayoutTimelineControls(HWND hwnd, int side, int bottom) {
     MoveCtrl(hwnd, panel::kRegisterScopeCombo, center - 118 + copyShift, bottom - 193, 100, 400);
     MoveCtrl(hwnd, panel::kSelectRangeButton, center - 4 + copyShift, bottom - 181, 60, 18);
     MoveCtrl(hwnd, panel::kExpandShrinkButton, center + 60 + copyShift, bottom - 181, 60, 18);
-    // Custom buttons, right-anchored in the same row. Widths are a
-    // little wider than the original three so the longer labels fit.
-    const struct {
-        int id;
-        int width;
-    } kCustomButtons[] = {
-        {panel::kMorphWindowButton, 64},          // モーフ窓
-        {panel::kSelectAllKeysButton, 76},        // 全キー選択
-        {panel::kSelectTargetKeysButton, 76},     // 対象全キー
-        {panel::kPhysicsReleaseButton, 68},       // 物理解除
-        {panel::kPasteToTargetButton, 92},        // 対象へペースト
-        {panel::kExternalParentRecordButton, 64}, // 外部親1
-        {panel::kExternalParentApplyButton, 64},  // 外部親2
-        {panel::kDeleteRedundantKeysButton, 80},  // 不要キー削除
-        {panel::kThinKeysButton, 76},             // キー間引き
-        {panel::kBoneDisableButton, 68},          // ボーン無効
-        {panel::kCameraPipButton, 76},            // カメラ小窓
+    // Custom buttons: two right-anchored rows of uniform width so they
+    // no longer collide with the copy group on one long row.
+    const int kCustomButtons[] = {
+        panel::kMorphWindowButton,          // モーフ窓
+        panel::kSelectAllKeysButton,        // 全キー選択
+        panel::kSelectTargetKeysButton,     // 対象全キー
+        panel::kPhysicsReleaseButton,       // 物理解除
+        panel::kPasteToTargetButton,        // 対象へペースト
+        panel::kExternalParentRecordButton, // 外部親1
+        panel::kExternalParentApplyButton,  // 外部親2
+        panel::kDeleteRedundantKeysButton,  // 不要キー削除
+        panel::kThinKeysButton,             // キー間引き
+        panel::kBoneDisableButton,          // ボーン無効
+        panel::kCameraPipButton,            // カメラ小窓
     };
-    int customRight = side - 27;
-    for (int i = static_cast<int>(sizeof(kCustomButtons) / sizeof(kCustomButtons[0])) - 1; i >= 0; --i) {
-        customRight -= kCustomButtons[i].width;
-        MoveCtrl(hwnd, kCustomButtons[i].id, customRight, bottom - 224,
-                 kCustomButtons[i].width, 18);
-        customRight -= 4;
+    constexpr int kButtonWidth = 88;
+    constexpr int kPerRow = 6;
+    const int count = static_cast<int>(sizeof(kCustomButtons) / sizeof(kCustomButtons[0]));
+    for (int i = 0; i < count; ++i) {
+        const int row = i / kPerRow;
+        const int column = i % kPerRow;
+        const int inRow = std::min(kPerRow, count - row * kPerRow);
+        const int x = side - 27 - (inRow - column) * (kButtonWidth + 4) + 4;
+        MoveCtrl(hwnd, kCustomButtons[i], x, bottom - 224 + row * 22, kButtonWidth, 18);
     }
 }
 

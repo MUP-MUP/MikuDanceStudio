@@ -106,7 +106,7 @@ struct TimelineLabels {
             const char* expand = english ? "+" : kJpPlus;
             const char* collapse = english ? "-" : kJpMinus;
             const int y = kFirstLabelY + row * kTimelineTrackRowHeight;
-            DrawGlyph(&app, frame.flags ? collapse : expand, panel, 12, 1, y, 0, 0, 0, 1);
+            DrawGlyph(&app, frame.flags ? collapse : expand, panel, 12, 1, y, 0x2D, 0xD4, 0xBF, 1);
         }
         const char* name = english ? frame.nameEn : frame.name;
         Draw(name, row, false);

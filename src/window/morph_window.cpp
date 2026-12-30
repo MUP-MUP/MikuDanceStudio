@@ -67,6 +67,48 @@ std::uint32_t g_morphCount = 0;
 int g_frame = -1;
 RECT g_savedRect{};
 bool g_savedRectValid = false;
+bool g_docked = true; // default: right black bar
+bool g_dockLoaded = false;
+bool g_isChild = false; // current window is the docked child
+
+std::wstring MorphDataPath(const wchar_t* name) {
+    return std::wstring(g_app->ExeDir()) + L"Data\\" + name;
+}
+
+void LoadDockSetting() {
+    if (g_dockLoaded || !g_app)
+        return;
+    g_dockLoaded = true;
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, MorphDataPath(L"morph_window.txt").c_str(), L"rt") == 0 && stream) {
+        int value = 1;
+        if (fscanf_s(stream, "%d", &value) == 1)
+            g_docked = value != 0;
+        fclose(stream);
+    }
+}
+
+void SaveDockSetting() {
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, MorphDataPath(L"morph_window.txt").c_str(), L"wt") == 0 && stream) {
+        fprintf(stream, "%d\n", g_docked ? 1 : 0);
+        fclose(stream);
+    }
+}
+
+// Right letterbox bar in main-client coordinates. False when the bar is
+// too narrow to hold the panel (caller falls back to floating).
+bool DockRect(RECT& rect) {
+    if (!g_app)
+        return false;
+    RECT client{};
+    GetClientRect(g_app->MainWindow(), &client);
+    const RECT& view = g_app->ViewportRect();
+    if (client.right - view.right < 260 || view.bottom - view.top < 200)
+        return false;
+    rect = {view.right, view.top, client.right, view.bottom};
+    return true;
+}
 
 struct Row {
     HWND name = nullptr;
@@ -472,7 +514,7 @@ void Layout() {
         move(g_checks[i], x, 40, kCheckWidths[i], 20);
         x += kCheckWidths[i] + 6;
     }
-    move(g_countLabel, x + 4, 40, 140, 20);
+    move(g_countLabel, x + 4, 40, std::max(0, width - x - 12), 20);
     move(g_scrollBar, width - 18, kHeaderHeight, 18, height - kHeaderHeight);
 
     const int visible = VisibleRows();
@@ -482,11 +524,13 @@ void Layout() {
     const int prevX = nextX - 32;
     const int regX = prevX - 48;
     const int editX = regX - 60;
-    const int sliderX = kMargin + 154;
+    // Narrow (docked) widths shrink the name column first.
+    const int nameWidth = std::clamp(width / 4, 64, 150);
+    const int sliderX = kMargin + nameWidth + 4;
     for (int i = 0; i < static_cast<int>(g_rows.size()); ++i) {
         const int y = kHeaderHeight + i * kRowHeight + 3;
         auto& row = g_rows[i];
-        move(row.name, kMargin, y, 150, 24);
+        move(row.name, kMargin, y, nameWidth, 24);
         move(row.slider, sliderX, y, editX - 6 - sliderX, 24);
         move(row.edit, editX, y + 1, 56, 22);
         move(row.reg, regX, y + 1, 44, 22);
@@ -497,6 +541,20 @@ void Layout() {
 }
 
 void Poll() {
+    if (g_isChild && g_window) {
+        RECT rect{};
+        if (DockRect(rect)) {
+            RECT current{};
+            GetWindowRect(g_window, &current);
+            POINT origin{current.left, current.top};
+            ScreenToClient(g_app->MainWindow(), &origin);
+            if (origin.x != rect.left || origin.y != rect.top ||
+                current.right - current.left != rect.right - rect.left ||
+                current.bottom - current.top != rect.bottom - rect.top)
+                MoveWindow(g_window, rect.left, rect.top, rect.right - rect.left,
+                           rect.bottom - rect.top, TRUE);
+        }
+    }
     auto* model = CurrentModel();
     const int slot = g_app ? g_app->SelectedModelSlot() : -1;
     if (model != g_modelPtr || slot != g_modelSlot ||
@@ -681,12 +739,14 @@ LRESULT CALLBACK MorphWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     }
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
-        info->ptMinTrackSize = {540, 320};
+        info->ptMinTrackSize = g_isChild ? POINT{240, 200} : POINT{540, 320};
         return 0;
     }
     case WM_CLOSE:
-        GetWindowRect(hwnd, &g_savedRect);
-        g_savedRectValid = true;
+        if (!g_isChild) {
+            GetWindowRect(hwnd, &g_savedRect);
+            g_savedRectValid = true;
+        }
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
@@ -698,6 +758,7 @@ LRESULT CALLBACK MorphWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         for (auto& check : g_checks)
             check = nullptr;
         g_rows.clear();
+        g_isChild = false;
         g_draggingRow = -1;
         g_focusedEditRow = -1;
         return 0;
@@ -712,9 +773,11 @@ void OpenMorphWindow(MMDApp* app) {
     if (!app)
         return;
     g_app = app;
+    LoadDockSetting();
     if (g_window && IsWindow(g_window)) {
         ShowWindow(g_window, SW_SHOW);
-        SetForegroundWindow(g_window);
+        if (!g_isChild)
+            SetForegroundWindow(g_window);
         RebuildFilter(false);
         return;
     }
@@ -731,6 +794,22 @@ void OpenMorphWindow(MMDApp* app) {
             return;
         registered = true;
     }
+    RECT dock{};
+    if (g_docked && DockRect(dock)) {
+        g_isChild = true;
+        HWND window = CreateWindowExW(0, L"MdsMorphWindow", L"",
+                                      WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_BORDER,
+                                      dock.left, dock.top, dock.right - dock.left,
+                                      dock.bottom - dock.top, app->MainWindow(), nullptr,
+                                      instance, nullptr);
+        if (!window) {
+            g_isChild = false;
+            return;
+        }
+        ShowWindow(window, SW_SHOW);
+        return;
+    }
+    g_isChild = false;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT, width = 660, height = 580;
     if (g_savedRectValid) {
         x = g_savedRect.left;
@@ -751,6 +830,26 @@ void OpenMorphWindow(MMDApp* app) {
         return;
     ShowWindow(window, SW_SHOW);
     SetForegroundWindow(window);
+}
+
+bool MorphWindowDocked(MMDApp& app) {
+    g_app = &app;
+    LoadDockSetting();
+    return g_docked;
+}
+
+void SetMorphWindowDocked(MMDApp* app, bool docked) {
+    if (!app)
+        return;
+    g_app = app;
+    LoadDockSetting();
+    const bool wasOpen = g_window && IsWindow(g_window);
+    g_docked = docked;
+    SaveDockSetting();
+    if (wasOpen) {
+        DestroyWindow(g_window);
+        OpenMorphWindow(app);
+    }
 }
 
 } // namespace mikudancestudio

@@ -305,9 +305,14 @@ void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
         pipX = viewLeft + static_cast<int>(kMargin);
         pipY = viewTop + static_cast<int>(kMargin);
         break;
-    case 4: // 右黒帯: shrink to the bar width instead of falling back
-    case 5: { // 左黒帯
-        const bool rightBar = CameraPipPosition() == 4;
+    case 4: // 右黒帯・下
+    case 5: // 左黒帯・下
+    case 6: // 左黒帯・上
+    case 7: // 左黒帯・中
+    case 8: // 右黒帯・上
+    case 9: { // 右黒帯・中
+        const int pos = CameraPipPosition();
+        const bool rightBar = pos == 4 || pos >= 8;
         const int barLeft = rightBar ? viewRight : client.left;
         const int barRight = rightBar ? client.right : viewLeft;
         const int barWidth = barRight - barLeft;
@@ -315,9 +320,15 @@ void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
             if (static_cast<int>(pipWidth) > barWidth - 8) {
                 pipWidth = static_cast<DWORD>(barWidth - 8);
                 pipHeight = pipWidth * mainViewport.Height / mainViewport.Width;
-                pipY = viewBottom - static_cast<int>(kMargin) - static_cast<int>(pipHeight);
             }
             pipX = barLeft + (barWidth - static_cast<int>(pipWidth)) / 2;
+            if (pos == 6 || pos == 8) // 上
+                pipY = viewTop + static_cast<int>(kMargin);
+            else if (pos == 7 || pos == 9) // 中
+                pipY = viewTop + (static_cast<int>(mainViewport.Height) -
+                                  static_cast<int>(pipHeight)) / 2;
+            else // 下
+                pipY = viewBottom - static_cast<int>(kMargin) - static_cast<int>(pipHeight);
         } else if (!rightBar) {
             pipX = viewLeft + static_cast<int>(kMargin);
         }

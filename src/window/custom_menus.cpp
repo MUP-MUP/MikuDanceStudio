@@ -38,7 +38,7 @@ HMENU g_scriptMenu = nullptr;
 HMENU g_optionsMenu = nullptr;
 HMENU g_viewMenu = nullptr; // 表示 (rebuilt below; hosts カメラ小窓)
 bool g_cameraPipEnabled = false; // in-memory only (prototype)
-int g_pipPosition = 0; // 0=右下 1=左下 2=右上 3=左上 4=右黒帯 5=左黒帯
+int g_pipPosition = 7; // 0=右下 1=左下 2=右上 3=左上 4=右黒帯下 5=左黒帯下 6=左黒帯上 7=左黒帯中 8=右黒帯上 9=右黒帯中 (default 左黒帯中)
 int g_pipSizePercent = 25;
 bool g_pipLoaded = false;
 HMENU g_oldMenuCopy = nullptr; // オプション > 旧メニュー (copies live under it)
@@ -86,7 +86,7 @@ void LoadPipSettings(MMDApp& app) {
     if (_wfopen_s(&stream, DataPath(app, L"pip.txt").c_str(), L"rt") == 0 && stream) {
         int pos = 0, size = 25;
         if (fscanf_s(stream, "%d %d", &pos, &size) == 2) {
-            if (pos >= 0 && pos <= 5)
+            if (pos >= 0 && pos <= 9)
                 g_pipPosition = pos;
             if (size == 20 || size == 25 || size == 30 || size == 40)
                 g_pipSizePercent = size;
@@ -990,9 +990,21 @@ void SyncCustomMenuChecks(MMDApp* app) {
         CheckMenuRadioItem(g_optionsMenu, MDS_CMD_AUTOSAVE_OFF, MDS_CMD_AUTOSAVE_30MIN,
                            autosaveId, MF_BYCOMMAND);
         LoadPipSettings(*app);
-        CheckMenuRadioItem(g_optionsMenu, MDS_CMD_PIP_POS_BOTTOM_RIGHT,
-                           MDS_CMD_PIP_POS_LEFT_BAR,
-                           MDS_CMD_PIP_POS_BOTTOM_RIGHT + static_cast<UINT>(g_pipPosition),
+        {
+            static constexpr UINT kPipPosIds[] = {
+                MDS_CMD_PIP_POS_BOTTOM_RIGHT, MDS_CMD_PIP_POS_BOTTOM_LEFT,
+                MDS_CMD_PIP_POS_TOP_RIGHT,    MDS_CMD_PIP_POS_TOP_LEFT,
+                MDS_CMD_PIP_POS_RIGHT_BAR,    MDS_CMD_PIP_POS_LEFT_BAR,
+                MDS_CMD_PIP_POS_LEFT_BAR_TOP, MDS_CMD_PIP_POS_LEFT_BAR_MID,
+                MDS_CMD_PIP_POS_RIGHT_BAR_TOP, MDS_CMD_PIP_POS_RIGHT_BAR_MID};
+            for (int i = 0; i < 10; ++i)
+                CheckMenuItem(g_optionsMenu, kPipPosIds[i],
+                              MF_BYCOMMAND | (i == g_pipPosition ? MF_CHECKED : MF_UNCHECKED));
+        }
+        CheckMenuRadioItem(g_optionsMenu, MDS_CMD_MORPH_DOCK_RIGHT_BAR,
+                           MDS_CMD_MORPH_FLOATING,
+                           MorphWindowDocked(*app) ? MDS_CMD_MORPH_DOCK_RIGHT_BAR
+                                                    : MDS_CMD_MORPH_FLOATING,
                            MF_BYCOMMAND);
         const UINT pipSizeId = g_pipSizePercent <= 20   ? MDS_CMD_PIP_SIZE_SMALL
                                : g_pipSizePercent >= 40 ? MDS_CMD_PIP_SIZE_LARGE
@@ -1141,8 +1153,12 @@ void SetupCustomMenus(MMDApp* app) {
     AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_BOTTOM_LEFT, english ? L"Bottom left" : L"左下");
     AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_TOP_RIGHT, english ? L"Top right" : L"右上");
     AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_TOP_LEFT, english ? L"Top left" : L"左上");
-    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_RIGHT_BAR, english ? L"Right black bar" : L"右黒帯");
-    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_LEFT_BAR, english ? L"Left black bar" : L"左黒帯");
+    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_LEFT_BAR_TOP, english ? L"Left bar top" : L"左黒帯・上");
+    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_LEFT_BAR_MID, english ? L"Left bar middle" : L"左黒帯・中");
+    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_LEFT_BAR, english ? L"Left bar bottom" : L"左黒帯・下");
+    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_RIGHT_BAR_TOP, english ? L"Right bar top" : L"右黒帯・上");
+    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_RIGHT_BAR_MID, english ? L"Right bar middle" : L"右黒帯・中");
+    AppendMenuW(pipPosMenu, MF_STRING, MDS_CMD_PIP_POS_RIGHT_BAR, english ? L"Right bar bottom" : L"右黒帯・下");
     AppendMenuW(pipMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(pipPosMenu),
                 english ? L"Position" : L"位置");
     HMENU pipSizeMenu = CreatePopupMenu();
@@ -1166,6 +1182,13 @@ void SetupCustomMenus(MMDApp* app) {
                 english ? L"Auto-place camera at face" : L"カメラを顔の正面へ自動配置");
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(freezeMenu),
                 english ? L"Bone freeze" : L"ボーン無効");
+    HMENU morphMenu = CreatePopupMenu();
+    AppendMenuW(morphMenu, MF_STRING, MDS_CMD_MORPH_DOCK_RIGHT_BAR,
+                english ? L"Dock in right black bar" : L"右黒帯にドック");
+    AppendMenuW(morphMenu, MF_STRING, MDS_CMD_MORPH_FLOATING,
+                english ? L"Floating window" : L"切り離し（フローティング）");
+    AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(morphMenu),
+                english ? L"Morph window" : L"モーフ窓");
     AppendMenuW(g_optionsMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(g_oldMenuCopy),
                 english ? L"Legacy menu" : L"旧メニュー");
@@ -1499,9 +1522,17 @@ bool HandleCustomMenuCommand(MMDApp* app, int id) {
         InvalidateRect(app->MainWindow(), nullptr, FALSE);
         return true;
     }
-    if (id >= MDS_CMD_PIP_POS_BOTTOM_RIGHT && id <= MDS_CMD_PIP_POS_LEFT_BAR) {
+    if (id == MDS_CMD_MORPH_DOCK_RIGHT_BAR || id == MDS_CMD_MORPH_FLOATING) {
+        SetMorphWindowDocked(app, id == MDS_CMD_MORPH_DOCK_RIGHT_BAR);
+        SyncCustomMenuChecks(app);
+        return true;
+    }
+    if ((id >= MDS_CMD_PIP_POS_BOTTOM_RIGHT && id <= MDS_CMD_PIP_POS_LEFT_BAR) ||
+        (id >= MDS_CMD_PIP_POS_LEFT_BAR_TOP && id <= MDS_CMD_PIP_POS_RIGHT_BAR_MID)) {
         LoadPipSettings(*app);
-        g_pipPosition = id - MDS_CMD_PIP_POS_BOTTOM_RIGHT;
+        g_pipPosition = id <= MDS_CMD_PIP_POS_LEFT_BAR
+                            ? id - MDS_CMD_PIP_POS_BOTTOM_RIGHT
+                            : 6 + (id - MDS_CMD_PIP_POS_LEFT_BAR_TOP);
         SavePipSettings(*app);
         SyncCustomMenuChecks(app);
         InvalidateRect(app->MainWindow(), nullptr, FALSE);
