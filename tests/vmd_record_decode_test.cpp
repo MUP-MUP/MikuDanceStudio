@@ -122,6 +122,12 @@ void PanelPaint(MMDApp*) {
 }
 void SelectionReeval(MMDApp*) {
 }
+namespace editor {
+void PushGlobalKeyUndo(MMDApp&) {
+}
+} // namespace editor
+void BeginModelKeyUndo(mdl::ModelRecord&, int, std::size_t, bool, bool) {
+}
 void ReloadModels(MMDApp*) {
 }
 void RefreshLightPanel(MMDApp*) {

@@ -18,6 +18,9 @@ void ApplyHistory(MMDApp& app, HWND window, int command, HistorySource source);
 // ClearGlobalKeyUndo drops the history (project load / new project).
 void PushGlobalKeyUndo(MMDApp& app);
 void ClearGlobalKeyUndo();
+bool ApplyGlobalHistory(MMDApp& app, bool redo);
+bool GlobalUndoAvailable();
+bool GlobalRedoAvailable();
 
 inline void EnableUndo(HWND window) {
     EnableWindow(GetDlgItem(window, panel::kUndoButton), TRUE);

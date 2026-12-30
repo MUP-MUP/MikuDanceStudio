@@ -59,6 +59,10 @@ void PanelPaint(MMDApp*) {
 }
 void ApplyGravityTrack(MMDApp*) {
 }
+namespace editor {
+void PushGlobalKeyUndo(MMDApp&) {
+}
+} // namespace editor
 }
 
 namespace {

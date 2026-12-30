@@ -199,6 +199,7 @@ add_library(mikudancestudio_core STATIC
     src/window/enhance_model_io.cpp
     src/window/misc_dialogs.cpp
     src/window/command_frame_edit.cpp
+    src/window/edit_history.cpp
     src/window/frame_clipboard.cpp
     src/model/global_key_registration.cpp
     src/window/command_panel_toggles.cpp

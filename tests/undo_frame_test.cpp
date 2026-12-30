@@ -462,6 +462,10 @@ void PanelPaint(MMDApp*) {
 }
 void SelectionReeval(MMDApp*) {
 }
+namespace editor {
+void PushGlobalKeyUndo(MMDApp&) {
+}
+} // namespace editor
 void ReloadModels(MMDApp*) {
     std::abort();
 }
