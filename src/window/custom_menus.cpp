@@ -11,6 +11,8 @@
 #include <Windows.h>
 #include <commdlg.h>
 #include <commctrl.h>
+#include <shellapi.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -39,6 +41,8 @@ namespace {
 HMENU g_scriptMenu = nullptr;
 HMENU g_optionsMenu = nullptr;
 HMENU g_viewMenu = nullptr; // 表示 (rebuilt below; hosts カメラ小窓)
+HMENU g_fileMenu = nullptr;
+HMENU g_modelLocationMenu = nullptr; // ファイル > モデルの保存場所を開く
 bool g_cameraPipEnabled = true; // default ON (button/menu toggle, session only)
 int g_pipPosition = 5; // 0=右下 1=左下 2=右上 3=左上 4=右黒帯下 5=左黒帯下 6=左黒帯上 7=左黒帯中 8=右黒帯上 9=右黒帯中 (default 左黒帯・下)
 int g_pipSizePercent = 0; // 0 = 黒帯幅に合わせる (default), else % of viewport width
@@ -85,7 +89,7 @@ void SavePipSettings(MMDApp& app) {
     if (_wfopen_s(&stream, DataPath(app, L"pip.txt").c_str(), L"wt") == 0 && stream) {
         // Third field is the settings version (2 = 左黒帯・下 +
         // 黒帯幅 default). Pre-version files have only two fields.
-        fprintf(stream, "%d %d 2\n", g_pipPosition, g_pipSizePercent);
+        fprintf(stream, "%d %d 3\n", g_pipPosition, g_pipSizePercent);
         fclose(stream);
     }
 }
@@ -99,7 +103,7 @@ void LoadPipSettings(MMDApp& app) {
         int pos = 0, size = 25, version = 0;
         const int fields = fscanf_s(stream, "%d %d %d", &pos, &size, &version);
         fclose(stream);
-        if (fields >= 2 && version < 2) {
+        if (fields >= 2 && version < 3) {
             // One-time migration: the old default (左黒帯・中, 25%) was
             // written to pip.txt as soon as any PiP option was touched,
             // so a pre-version file cannot be told apart from a
@@ -1269,7 +1273,14 @@ std::uint32_t ViewportClearColor(MMDApp* app) {
     }
 }
 
+void RefreshModelLocationMenu(MMDApp* app);
 void SyncCustomMenuChecks(MMDApp* app) {
+    RefreshModelLocationMenu(app);
+    if (g_fileMenu) {
+        EnableMenuItem(g_fileMenu, MDS_CMD_OPEN_PROJECT_LOCATION,
+                       MF_BYCOMMAND | (*app->EnvFileName() ? MF_ENABLED : MF_GRAYED));
+        DarkenMenus(app); // convert rebuilt model-location items
+    }
     if (g_oldMenuCopy) {
         if (HMENU menu = GetMenu(app->MainWindow())) {
             std::map<UINT, UINT> states;
@@ -1283,6 +1294,9 @@ void SyncCustomMenuChecks(MMDApp* app) {
     if (HWND button = GetDlgItem(app->MainWindow(), panel::kCameraPipButton))
         SendMessageW(button, BM_SETCHECK,
                      g_cameraPipEnabled ? BST_CHECKED : BST_UNCHECKED, 0);
+    if (HWND button = GetDlgItem(app->MainWindow(), panel::kCenterPlayButton))
+        SendMessageW(button, BM_SETCHECK,
+                     app->PlaybackActive() ? BST_CHECKED : BST_UNCHECKED, 0);
     if (g_viewMenu) {
         CheckMenuItem(g_viewMenu, MDS_CMD_TOGGLE_CAMERA_PIP,
                       MF_BYCOMMAND | (g_cameraPipEnabled ? MF_CHECKED : MF_UNCHECKED));
@@ -1443,6 +1457,17 @@ void SetupCustomMenus(MMDApp* app) {
             InsertMenuW(newFile, static_cast<UINT>(i + 1), MF_BYPOSITION | MF_STRING,
                         MDS_CMD_INCREMENT_AND_SAVE,
                         english ? L"Increment and Save" : L"連番で保存（Increment and Save）");
+            InsertMenuW(newFile, static_cast<UINT>(i + 2), MF_BYPOSITION | MF_SEPARATOR,
+                        0, nullptr);
+            InsertMenuW(newFile, static_cast<UINT>(i + 3), MF_BYPOSITION | MF_STRING,
+                        MDS_CMD_OPEN_PROJECT_LOCATION,
+                        english ? L"Open project file location"
+                                : L"プロジェクトファイルの保存場所を開く");
+            g_modelLocationMenu = CreatePopupMenu();
+            InsertMenuW(newFile, static_cast<UINT>(i + 4), MF_BYPOSITION | MF_POPUP,
+                        reinterpret_cast<UINT_PTR>(g_modelLocationMenu),
+                        english ? L"Open model file location"
+                                : L"モデルの保存場所を開く");
             break;
         }
     }
@@ -1456,25 +1481,13 @@ void SetupCustomMenus(MMDApp* app) {
         }
     }
 
+    g_fileMenu = newFile;
     g_scriptMenu = CreatePopupMenu();
     g_optionsMenu = CreatePopupMenu();
-    // オプション: バージョン情報 (201), ビュー背景色, sep, 旧メニュー.
-    {
-        static constexpr int kOptionsIds[] = {201};
-        HMENU head = BuildMenuFromIds(items, kOptionsIds, _countof(kOptionsIds));
-        while (GetMenuItemCount(head) > 0) {
-            MENUITEMINFOW info{};
-            info.cbSize = sizeof(info);
-            info.fMask = MIIM_STATE | MIIM_ID | MIIM_FTYPE;
-            GetMenuItemInfoW(head, 0, TRUE, &info);
-            wchar_t text[256] = {};
-            GetMenuStringW(head, 0, text, static_cast<int>(_countof(text)), MF_BYPOSITION);
-            AppendMenuW(g_optionsMenu, MF_STRING | (info.fState & (MF_GRAYED | MF_CHECKED)),
-                        info.wID, text);
-            RemoveMenu(head, 0, MF_BYPOSITION);
-        }
-        DestroyMenu(head);
-    }
+    // オプション: 設定 (dialog; replaces バージョン情報), ビュー背景色, ...,
+    // 旧メニュー. バージョン情報 remains reachable via 旧メニュー.
+    AppendMenuW(g_optionsMenu, MF_STRING, MDS_CMD_SETTINGS,
+                english ? L"Settings" : L"設定");
     HMENU bgMenu = CreatePopupMenu();
     AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_WHITE, english ? L"White" : L"白");
     AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_GRAY, english ? L"Gray" : L"グレー");
@@ -1671,6 +1684,19 @@ void SetupCustomMenus(MMDApp* app) {
             SendMessageW(tooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
         }
     }
+    if (!GetDlgItem(window, panel::kCenterPlayButton)) {
+        HWND button = CreateWindowExW(
+            0, L"BUTTON", english ? L"Play" : L"再生",
+            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 54, 24,
+            window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(panel::kCenterPlayButton)),
+            static_cast<HINSTANCE>(app->HInstance()), nullptr);
+        if (button) {
+            if (HWND ref = GetDlgItem(window, panel::kPlayButton))
+                SendMessageW(button, WM_SETFONT, SendMessageW(ref, WM_GETFONT, 0, 0),
+                             TRUE);
+        }
+    }
     EnumChildWindows(window, DarkenChild, 0);
     // The buttons above are created at 0,0, but SetupCustomMenus runs
     // after SetWindowPlacement already delivered the startup WM_SIZE,
@@ -1823,7 +1849,247 @@ void ReportDeletedKeys(MMDApp& app, int deleted, const wchar_t* title) {
     MessageBoxW(app.MainWindow(), text, title, MB_OK | MB_TOPMOST);
 }
 
+
+namespace {
+BOOL CALLBACK DarkenChild(HWND child, LPARAM);
+} // namespace
+
+// ---- open file location in Explorer (select the file) ----
+void OpenFileLocation(const std::wstring& path) {
+    if (path.empty())
+        return;
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        // File gone: open its folder if that still exists.
+        std::wstring folder = path;
+        const std::size_t slash = folder.find_last_of(L"\\/");
+        if (slash == std::wstring::npos)
+            return;
+        folder.resize(slash);
+        ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
+    const std::wstring params = L"/select,\"" + path + L"\"";
+    ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr,
+                  SW_SHOWNORMAL);
+}
+
+std::wstring EscapeMenuAmpersands(std::wstring label) {
+    for (std::size_t pos = 0; (pos = label.find(L'&', pos)) != std::wstring::npos;
+         pos += 2)
+        label.insert(pos, 1, L'&');
+    return label;
+}
+
+// Rebuild ファイル > モデルの保存場所を開く from the loaded models.
+void RefreshModelLocationMenu(MMDApp* app) {
+    if (!g_modelLocationMenu)
+        return;
+    while (GetMenuItemCount(g_modelLocationMenu) > 0)
+        RemoveMenu(g_modelLocationMenu, 0, MF_BYPOSITION);
+    int shown = 0;
+    for (int slot = 0; slot < kModelSlotCount; ++slot) {
+        auto* model = app->ModelSlot(slot);
+        if (!model || !model->path[0])
+            continue;
+        std::wstring label = model->path;
+        const std::size_t slash = label.find_last_of(L"\\/");
+        if (slash != std::wstring::npos)
+            label = label.substr(slash + 1);
+        if (model->pmxTextBuffers[0] && model->pmxTextBuffers[0][0])
+            label = std::wstring(model->pmxTextBuffers[0]) + L" (" + label + L")";
+        AppendMenuW(g_modelLocationMenu, MF_STRING,
+                    MDS_CMD_OPEN_MODEL_LOCATION_FIRST + static_cast<UINT>(slot),
+                    EscapeMenuAmpersands(label).c_str());
+        ++shown;
+    }
+    if (shown == 0)
+        AppendMenuW(g_modelLocationMenu, MF_STRING | MF_GRAYED, 0,
+                    app->EnglishUI() ? L"(no model)" : L"(モデルなし)");
+}
+
+// ---- 設定 dialog (オプション > 設定) ----
+// First setting: Alembic default save folder. More option items move
+// in here over time.
+struct SettingsDialogState {
+    MMDApp* app = nullptr;
+    HWND folderEdit = nullptr;
+    bool accepted = false;
+};
+
+LRESULT CALLBACK SettingsDialogProc(HWND hwnd, UINT message, WPARAM wParam,
+                                    LPARAM lParam) {
+    auto* state =
+        reinterpret_cast<SettingsDialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (message == WM_CREATE) {
+        auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        state = static_cast<SettingsDialogState*>(create->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
+        const HINSTANCE instance = create->hInstance;
+        const bool english = state->app->EnglishUI() != 0;
+        CreateWindowExW(0, L"STATIC", L"Alembic",
+                        WS_CHILD | WS_VISIBLE, 12, 10, 200, 18, hwnd, nullptr, instance,
+                        nullptr);
+        CreateWindowExW(0, L"STATIC",
+                        english ? L"Default save folder" : L"デフォルト保存先",
+                        WS_CHILD | WS_VISIBLE, 12, 34, 200, 18, hwnd, nullptr, instance,
+                        nullptr);
+        state->folderEdit = CreateWindowExW(
+            WS_EX_CLIENTEDGE, L"EDIT",
+            files::AlembicDefaultFolder(*state->app).c_str(),
+            WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_TABSTOP, 12, 56, 360, 24, hwnd,
+            nullptr, instance, nullptr);
+        CreateWindowExW(0, L"BUTTON", english ? L"Browse..." : L"参照...",
+                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 56, 80,
+                        24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(1001)),
+                        instance, nullptr);
+        CreateWindowExW(0, L"BUTTON", english ? L"Clear" : L"クリア",
+                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 86, 80,
+                        24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(1002)),
+                        instance, nullptr);
+        CreateWindowExW(0, L"STATIC",
+                        english ? L"(empty: previous folder)"
+                                : L"（空欄の場合は前回のフォルダ）",
+                        WS_CHILD | WS_VISIBLE, 12, 86, 300, 18, hwnd, nullptr, instance,
+                        nullptr);
+        CreateWindowExW(0, L"BUTTON", L"OK",
+                        WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 292, 126,
+                        80, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)),
+                        instance, nullptr);
+        CreateWindowExW(0, L"BUTTON", english ? L"Cancel" : L"キャンセル",
+                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 126, 80,
+                        26, hwnd,
+                        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), instance,
+                        nullptr);
+        EnumChildWindows(hwnd, DarkenChild, 0);
+        return 0;
+    }
+    if (message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT) {
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        SetTextColor(dc, RGB(0xE8, 0xE8, 0xEA));
+        SetBkColor(dc, message == WM_CTLCOLOREDIT ? RGB(0x1E, 0x1E, 0x20)
+                                                  : RGB(0x2B, 0x2B, 0x2E));
+        static HBRUSH editBrush = CreateSolidBrush(RGB(0x1E, 0x1E, 0x20));
+        static HBRUSH bgBrush = CreateSolidBrush(RGB(0x2B, 0x2B, 0x2E));
+        return reinterpret_cast<LRESULT>(message == WM_CTLCOLOREDIT ? editBrush
+                                                                     : bgBrush);
+    }
+    if (message == WM_COMMAND && state) {
+        const int id = LOWORD(wParam);
+        if (id == 1001) { // browse folder
+            wchar_t folder[MAX_PATH] = {};
+            BROWSEINFOW browse{};
+            browse.hwndOwner = hwnd;
+            browse.lpszTitle = state->app->EnglishUI()
+                                   ? L"Alembic default save folder"
+                                   : L"Alembicのデフォルト保存先";
+            browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+            if (PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&browse)) {
+                if (SHGetPathFromIDListW(pidl, folder))
+                    SetWindowTextW(state->folderEdit, folder);
+                CoTaskMemFree(pidl);
+            }
+            return 0;
+        }
+        if (id == 1002) {
+            SetWindowTextW(state->folderEdit, L"");
+            return 0;
+        }
+        if (id == IDOK) {
+            wchar_t text[1024] = {};
+            GetWindowTextW(state->folderEdit, text, static_cast<int>(_countof(text)));
+            files::SetAlembicDefaultFolder(*state->app, text);
+            state->accepted = true;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        if (id == IDCANCEL) {
+            DestroyWindow(hwnd);
+            return 0;
+        }
+    }
+    if (message == WM_CLOSE) {
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+void ShowSettingsDialog(MMDApp* app) {
+    static bool registered = false;
+    const HINSTANCE instance = static_cast<HINSTANCE>(app->HInstance());
+    if (!registered) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = SettingsDialogProc;
+        wc.hInstance = instance;
+        wc.lpszClassName = L"MdsSettingsDialog";
+        wc.hbrBackground = CreateSolidBrush(RGB(0x2B, 0x2B, 0x2E));
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(IDC_ARROW));
+        if (!RegisterClassW(&wc))
+            return;
+        registered = true;
+    }
+    SettingsDialogState state;
+    state.app = app;
+    HWND parent = app->MainWindow();
+    RECT parentRect{};
+    GetWindowRect(parent, &parentRect);
+    HWND dialog = CreateWindowExW(
+        WS_EX_DLGMODALFRAME, L"MdsSettingsDialog",
+        app->EnglishUI() ? L"Settings" : L"設定",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU, parentRect.left + 200,
+        parentRect.top + 200, 492, 196, parent, nullptr, instance, &state);
+    if (!dialog)
+        return;
+    EnableWindow(parent, FALSE);
+    ShowWindow(dialog, SW_SHOW);
+    MSG msg{};
+    while (IsWindow(dialog) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (!IsDialogMessageW(dialog, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    EnableWindow(parent, TRUE);
+    SetForegroundWindow(parent);
+}
+
 bool HandleCustomMenuCommand(MMDApp* app, int id) {
+    if (id == panel::kCenterPlayButton) {
+        // Mirror the existing play button (auto-check already flipped
+        // this one) and run its command.
+        const bool checked =
+            IsDlgButtonChecked(app->MainWindow(), panel::kCenterPlayButton) ==
+            BST_CHECKED;
+        CheckDlgButton(app->MainWindow(), panel::kPlayButton,
+                       checked ? BST_CHECKED : BST_UNCHECKED);
+        SendMessageW(app->MainWindow(), WM_COMMAND, panel::kPlayButton, 0);
+        return true;
+    }
+    if (id == panel::kPlayButton) {
+        // Keep the centre play button in sync; fall through to the
+        // normal playback toggle.
+        CheckDlgButton(app->MainWindow(), panel::kCenterPlayButton,
+                       IsDlgButtonChecked(app->MainWindow(), panel::kPlayButton));
+        return false;
+    }
+    if (id == MDS_CMD_SETTINGS) {
+        ShowSettingsDialog(app);
+        return true;
+    }
+    if (id == MDS_CMD_OPEN_PROJECT_LOCATION) {
+        if (*app->EnvFileName())
+            OpenFileLocation(app->EnvFileName());
+        return true;
+    }
+    if (id >= MDS_CMD_OPEN_MODEL_LOCATION_FIRST &&
+        id <= MDS_CMD_OPEN_MODEL_LOCATION_LAST) {
+        const int slot = id - MDS_CMD_OPEN_MODEL_LOCATION_FIRST;
+        if (slot < kModelSlotCount) {
+            if (auto* model = app->ModelSlot(slot); model && model->path[0])
+                OpenFileLocation(model->path);
+        }
+        return true;
+    }
     if (id == MDS_CMD_SHORTCUT_SETTINGS) {
         ShowShortcutSettingsDialog(app);
         return true;

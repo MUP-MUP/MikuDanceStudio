@@ -32,8 +32,12 @@ void LayoutTimelineControls(HWND hwnd, int side, int bottom) {
     MoveCtrl(hwnd, panel::kNextFrameButton, frameX + 126, bottom - 224, 20, 24);
     MoveCtrl(hwnd, panel::kNextKeyframeButton, frameX + 149, bottom - 224, 20, 22);
     MoveCtrl(hwnd, panel::kLastFrameButton, frameX + 172, bottom - 224, 20, 22);
-    MoveCtrl(hwnd, panel::kUndoButton, frameX, bottom - 196, 70, 24);
-    MoveCtrl(hwnd, panel::kRedoButton, frameX + 75, bottom - 196, 70, 24);
+    // Undo/redo under the セット〜Go group (left of frame operation);
+    // a second play button under the centre frame edit.
+    const int setX = std::max(430, center - 289);
+    MoveCtrl(hwnd, panel::kUndoButton, setX, bottom - 196, 58, 24);
+    MoveCtrl(hwnd, panel::kRedoButton, setX + 63, bottom - 196, 58, 24);
+    MoveCtrl(hwnd, panel::kCenterPlayButton, frameX + 69, bottom - 196, 54, 24);
 
     MoveCtrl(hwnd, panel::kTimelineVScroll, side - 19, top + 67, 16, bottom - 315 - top);
     MoveCtrl(hwnd, panel::kTimelineHScroll, 97, bottom - 247, side - 116, 16);

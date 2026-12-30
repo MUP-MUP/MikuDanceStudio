@@ -160,13 +160,21 @@ void HandleWindowPaint(MMDApp* app) {
         HBRUSH blk = CreateSolidBrush(0x232326);
         SelectObject(hdc, blk);
         const int viewTop = app->state.hideTop;
-        Rectangle(hdc, 0, 0, app->state.hideLeft, top);
+        // Black-bar PiP: D3D clears/presents both side bars each frame;
+        // the GDI fill here erased the PiP whenever a paint landed
+        // after Present (e.g. triggered by the morph dock poll).
+        const bool pipInBar =
+            CameraPipEnabled() && app->CameraMode() == 0 && CameraPipPosition() >= 4;
+        if (!pipInBar)
+            Rectangle(hdc, 0, 0, app->state.hideLeft, top);
         // Right black bar, excluding the docked morph panel (a child
         // window there): painting the bar over it erased the panel on
         // every WM_PAINT. WS_CLIPCHILDREN also clips this, but keep
         // the fill itself correct for any paint DC.
         RECT dock{};
-        if (MorphDockedRect(dock) && dock.left < rc.right && dock.top < top) {
+        if (pipInBar) {
+            // side bars are presented by D3D (see above)
+        } else if (MorphDockedRect(dock) && dock.left < rc.right && dock.top < top) {
             if (dock.top > 0)
                 Rectangle(hdc, app->state.hideRight, 0, rc.right, dock.top);
             if (dock.bottom < top)

@@ -68,6 +68,16 @@ void HandleMouseWheel(short wheel) {
             HandleVScroll(bar, wheel > 0 ? SB_LINEUP : SB_LINEDOWN);
         return;
     }
+    // Wheel zoom is viewport-only: over the timeline's bottom strip or
+    // the bottom panels (playback etc.) it must not zoom the view.
+    // Numeric edit controls receive their own wheel messages and are
+    // unaffected by this guard.
+    {
+        const RECT view = app->ViewportRect();
+        if (app->MouseX() <= view.left || app->MouseX() >= view.right ||
+            app->MouseY() <= view.top || app->MouseY() >= view.bottom)
+            return;
+    }
 
     const int parentModel = app->CameraParentModel();
     const auto cameraMode = app->CameraMode();

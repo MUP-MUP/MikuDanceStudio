@@ -4,7 +4,9 @@
 
 #include <Windows.h>
 #include <commdlg.h>
+#include <cstdio>
 #include <cwchar>
+#include <string>
 #include <initializer_list>
 
 #include "mikudancestudio/accessory_file_filters.hpp"
@@ -132,7 +134,7 @@ enum class Mode {
     Save
 };
 bool ShowDialog(MMDApp& app, const Dialog& dialog, Type folderType, Path& path, Mode mode,
-                bool requestTitle = true) {
+                bool requestTitle = true, const wchar_t* initialDir = nullptr) {
     const auto folder = FolderFor(app, folderType);
     const bool save = mode == Mode::Save;
     Path fileTitle{};
@@ -150,7 +152,11 @@ bool ShowDialog(MMDApp& app, const Dialog& dialog, Type folderType, Path& path, 
     ofn.nMaxFile = _countof(path);
     ofn.Flags = save ? OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY : OFN_FILEMUSTEXIST;
     ofn.lpstrInitialDir =
-        folder.previous && UsePreviousFolder(app) ? *folder.previous : folder.initial;
+        initialDir && *initialDir &&
+                GetFileAttributesW(initialDir) != INVALID_FILE_ATTRIBUTES
+            ? initialDir
+            : (folder.previous && UsePreviousFolder(app) ? *folder.previous
+                                                          : folder.initial);
     ofn.lpstrDefExt = dialog.extension;
     ofn.lpstrFileTitle = requestTitle ? fileTitle : nullptr;
     ofn.nMaxFileTitle = _countof(fileTitle);
@@ -222,6 +228,59 @@ bool LocateAccessory(MMDApp& app, Path& path) {
     return Locate(app, Type::Accessory, path);
 }
 
+namespace {
+std::wstring SettingsPath(MMDApp& app) {
+    return std::wstring(app.ExeDir()) + L"Data\\settings.txt";
+}
+std::string WideToUtf8(const std::wstring& text) {
+    if (text.empty())
+        return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0,
+                                         nullptr, nullptr);
+    std::string out(size > 0 ? size - 1 : 0, '\0');
+    if (size > 1)
+        WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, out.data(), size, nullptr,
+                            nullptr);
+    return out;
+}
+std::wstring Utf8ToWide(const std::string& text) {
+    if (text.empty())
+        return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
+    std::wstring out(size > 0 ? size - 1 : 0, L'\0');
+    if (size > 1)
+        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, out.data(), size);
+    return out;
+}
+} // namespace
+
+std::wstring AlembicDefaultFolder(MMDApp& app) {
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, SettingsPath(app).c_str(), L"rb") != 0 || !stream)
+        return {};
+    char line[2048];
+    std::wstring result;
+    while (std::fgets(line, sizeof(line), stream)) {
+        std::string text(line);
+        while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
+            text.pop_back();
+        constexpr char kKey[] = "alembic_folder=";
+        if (text.rfind(kKey, 0) == 0)
+            result = Utf8ToWide(text.substr(sizeof(kKey) - 1));
+    }
+    fclose(stream);
+    return result;
+}
+
+void SetAlembicDefaultFolder(MMDApp& app, const std::wstring& folder) {
+    FILE* stream = nullptr;
+    if (_wfopen_s(&stream, SettingsPath(app).c_str(), L"wb") != 0 || !stream)
+        return;
+    const std::string line = "alembic_folder=" + WideToUtf8(folder) + "\n";
+    std::fwrite(line.data(), 1, line.size(), stream);
+    fclose(stream);
+}
+
 bool ChooseOutput(MMDApp& app, Output output, Path& path) {
     SetCurrentDirectoryW(app.ExeDir());
     const bool english = app.EnglishUI() != 0;
@@ -247,9 +306,14 @@ bool ChooseOutput(MMDApp& app, Output output, Path& path) {
     case Output::Video:
         return save(Type::Project, {L"AVI files(*.avi)\0*.avi\0All Files(*.*)\0*.*\0", L"avi",
                                     english ? L"output AVI file" : L"AVI出力"});
-    case Output::Alembic:
-        return save(Type::Project, {L"Alembic files(*.abc)\0*.abc\0All Files(*.*)\0*.*\0",
-                                    L"abc", english ? L"export Alembic file" : L"Alembic\u66f8\u304d\u51fa\u3057"});
+    case Output::Alembic: {
+        const std::wstring folder = AlembicDefaultFolder(app);
+        return ShowDialog(app,
+                          {L"Alembic files(*.abc)\0*.abc\0All Files(*.*)\0*.*\0", L"abc",
+                           english ? L"export Alembic file" : L"Alembic\u66f8\u304d\u51fa\u3057"},
+                          Type::Project, path, Mode::Save, true,
+                          folder.empty() ? nullptr : folder.c_str());
+    }
     case Output::Picture:
         return save(Type::Project, {english ? kFilterPicEn : kFilterPicJp, L"bmp",
                                     english ? L"render to picture file" : L"画像ファイル出力"});

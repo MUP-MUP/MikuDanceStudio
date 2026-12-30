@@ -262,7 +262,7 @@ void DrawEditorOverlays(MMDApp* app, D3DRenderer* renderer, const float* world) 
 void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
     auto* device = renderer->device;
     if (!CameraPipEnabled() || app->CameraMode() != 0 ||
-        app->state.followCameraEnabled != 0 || app->RecordingWindow() != nullptr ||
+        app->RecordingWindow() != nullptr ||
         app->FrameCopyOrPhysicsDialog() != 0 || app->state.accessoryEditDialogOpen != 0 ||
         renderer->stereoEnabled != 0 || mme::EffectsActive())
         return;
@@ -323,7 +323,7 @@ void DrawCameraPip(MMDApp* app, D3DRenderer* renderer) {
         const int barLeft = rightBar ? viewRight : client.left;
         const int barRight = rightBar ? client.right : viewLeft;
         const int barWidth = barRight - barLeft;
-        if (barWidth >= 168) {
+        if (barWidth >= 80) {
             if (fitBarWidth) {
                 // Full black-bar width including the teal border;
                 // height follows the render aspect.
@@ -521,7 +521,7 @@ void DrawSafeFrame(MMDApp* app, D3DRenderer* renderer) {
     const float cx = view.X + view.Width / 2.0f;
     const float cy = view.Y + view.Height / 2.0f;
     const float arm = CrosshairSizePx() / 2.0f;
-    constexpr D3DCOLOR kTeal = 0xFF2DD4BFu;
+    constexpr D3DCOLOR kTeal = 0xFF000000u; // black safe frame / crosshair
     const ColoredScreenVertex vertices[] = {
         {left, top, 0.0f, 1.0f, kTeal},    {right, top, 0.0f, 1.0f, kTeal},
         {right, top, 0.0f, 1.0f, kTeal},   {right, bottom, 0.0f, 1.0f, kTeal},
