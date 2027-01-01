@@ -16,6 +16,7 @@
 #include "mikudancestudio/mme_bridge.hpp"
 #include "pump_input.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
+#include "mikudancestudio/panel_controls.hpp"
 #include "frame_state_dump.hpp"
 #include "../window/morph_window.hpp"
 
@@ -305,6 +306,18 @@ void FrameDriver(MMDApp* app) {
     auto* renderer = s.Renderer();
     if (renderer && renderer->device && s.MessageSeen() && !s.AviStereoOutput()) {
         const HRESULT hr = PresentFrame(s, renderer->device);
+        // Viewport mirror controls (選択 button / モデル操作 combo) are
+        // child windows inside the presented viewport rectangle, and
+        // Present ignores child clipping, so repaint them on top.
+        if (SUCCEEDED(hr) && !s.RecordingWindow() && !s.FullscreenMode() &&
+            s.ViewportWindow() == s.MainWindow()) {
+            for (int id : {panel::kViewportSelectButton, panel::kViewportModelCombo}) {
+                if (HWND control = GetDlgItem(s.MainWindow(), id);
+                    control && IsWindowVisible(control))
+                    RedrawWindow(control, nullptr, nullptr,
+                                 RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+            }
+        }
         if (hr == D3DERR_DEVICELOST && !RecoverPresentation(s))
             return;
 #ifdef MIKUDANCESTUDIO_DIAG

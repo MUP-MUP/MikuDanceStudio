@@ -122,6 +122,11 @@ void AppendLine(LineVertex*& out, int startX, int startY, int endX, int endY, D3
     *out++ = {static_cast<float>(endX), static_cast<float>(endY), 0.0f, 1.0f, color};
 }
 
+void AppendLineF(LineVertex*& out, float x0, float y0, float x1, float y1, D3DCOLOR color) {
+    *out++ = {x0, y0, 0.0f, 1.0f, color};
+    *out++ = {x1, y1, 0.0f, 1.0f, color};
+}
+
 struct MarkerRow {
     float top;
     float bottom;
@@ -187,6 +192,9 @@ struct BoneOverlay {
     // Per-bone clip w (approx. view depth) from Project(), used to size
     // markers/lines in world units instead of fixed screen pixels.
     mutable std::vector<float> depths;
+    mutable D3DMATRIX frameWorld{};
+    mutable D3DMATRIX viewProjection{};
+    mutable float proj00 = 1.0f;
 
     // Screen-size factor keeping the overlay a constant size relative
     // to the model: at the reference depth (typical MMD camera
@@ -229,6 +237,9 @@ struct BoneOverlay {
         device.GetTransform(D3DTS_VIEW, &view);
         device.GetTransform(D3DTS_PROJECTION, &projection);
         D3DXMatrixMultiply(&viewProjection, &view, &projection);
+        frameWorld = world;
+        this->viewProjection = viewProjection;
+        proj00 = projection.m[0][0];
 
         app.ViewportToolCenterX() = app.ViewportToolCenterY() = kOffscreenBone;
         app.state.selectedClipW = 0.0f;
@@ -360,6 +371,137 @@ struct BoneOverlay {
         }
     }
 
+    // Blender-style rotation rings around the selected bone: X red,
+    // Y green, Z blue, plus a white screen-space outer circle. Axis
+    // directions follow the local/global (coordinate system) toggle,
+    // using the same basis definition as the axis-button rotation.
+    void DrawRotationGizmo(MMDApp& app, LineVertex*& out, UINT& count) const {
+        auto& gizmo = RotationGizmo();
+        gizmo.visible = false;
+        if (!HasSelection() || app.CameraMode() != 0)
+            return;
+        if (editMode != ViewportEditMode::Bone && editMode != ViewportEditMode::Rotate &&
+            editMode != ViewportEditMode::ToolDrag)
+            return;
+        const auto& bone = model.boneTable[model.selectedBone];
+        if (bone.screenX == kOffscreenBone || bone.screenY == kOffscreenBone)
+            return;
+        if (count + 4 * 64 > kLineCapacity)
+            return;
+
+        // World position of the bone (matInit is the posed matrix).
+        float center[3];
+        for (int i = 0; i < 3; ++i)
+            center[i] = bone.position[0] * bone.matInit[i] +
+                        bone.position[1] * bone.matInit[4 + i] +
+                        bone.position[2] * bone.matInit[8 + i] + bone.matInit[12 + i];
+
+        // Axis directions in world space.
+        float axes[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        if (app.state.coordinateSystem == ViewportCoordinates::Local) {
+            float basis[16];
+            BoneLocalAxes(&model, basis);
+            for (int axis = 0; axis < 3; ++axis) {
+                const float* row = basis + 4 * axis;
+                for (int i = 0; i < 3; ++i)
+                    axes[axis][i] = row[0] * bone.matInit[i] + row[1] * bone.matInit[4 + i] +
+                                    row[2] * bone.matInit[8 + i];
+            }
+        }
+        for (int axis = 0; axis < 3; ++axis) {
+            const float length = std::sqrt(axes[axis][0] * axes[axis][0] +
+                                           axes[axis][1] * axes[axis][1] +
+                                           axes[axis][2] * axes[axis][2]);
+            if (!(length > 0.0f))
+                return;
+            for (int i = 0; i < 3; ++i)
+                axes[axis][i] /= length;
+        }
+
+        const RECT viewport = app.ViewportRect();
+        const float depth = depths[model.selectedBone];
+        constexpr float kRadiusPx = 70.0f;
+        float radius = 2.0f;
+        if (depth > 0.0f && proj00 != 0.0f && viewport.right > viewport.left)
+            radius = kRadiusPx * depth /
+                     (std::abs(proj00) * (viewport.right - viewport.left) * 0.5f);
+        radius = std::clamp(radius, 0.2f, 50.0f);
+
+        const auto project = [&](const float point[3], float& sx, float& sy) {
+            ClipPoint clip{point[0], point[1], point[2], 1.0f};
+            clip = clip.Transform(frameWorld);
+            clip.w = 1.0f;
+            clip = clip.Transform(viewProjection);
+            if (!(clip.w > 0.0f))
+                return false;
+            sx = (viewport.left + viewport.right) * 0.5f +
+                 clip.x / clip.w * (viewport.right - viewport.left) * 0.5f;
+            sy = (viewport.top + viewport.bottom) * 0.5f -
+                 clip.y / clip.w * (viewport.bottom - viewport.top) * 0.5f;
+            return true;
+        };
+
+        constexpr D3DCOLOR kColors[3] = {0xFFFF4040u, 0xFF40E040u, 0xFF4080FFu};
+        constexpr int kSegments = 64;
+        const auto operation = app.ViewportToolOperation();
+        for (int axis = 0; axis < 3; ++axis) {
+            const float* a = axes[axis];
+            // Any vector not parallel to the axis, for the ring basis.
+            float hint[3] = {0, 1, 0};
+            if (std::abs(a[1]) > 0.9f)
+                hint[0] = 1, hint[1] = 0;
+            float u[3] = {a[1] * hint[2] - a[2] * hint[1], a[2] * hint[0] - a[0] * hint[2],
+                          a[0] * hint[1] - a[1] * hint[0]};
+            const float ul = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+            for (int i = 0; i < 3; ++i)
+                u[i] /= ul;
+            const float v[3] = {a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2],
+                                a[0] * u[1] - a[1] * u[0]};
+            const bool highlighted =
+                operation == static_cast<ViewportToolAction>(
+                                 static_cast<int>(ViewportToolAction::GizmoRotateX) + axis) ||
+                app.InteractionDragMode() ==
+                    static_cast<ViewportDragMode>(
+                        static_cast<int>(ViewportDragMode::GizmoRotateX) + axis);
+            const D3DCOLOR color = highlighted ? 0xFFFFFFFFu : kColors[axis];
+            for (int i = 0; i < kSegments; ++i) {
+                const float t = 6.2831853f * i / kSegments;
+                float point[3];
+                for (int k = 0; k < 3; ++k)
+                    point[k] = center[k] + radius * (std::cos(t) * u[k] + std::sin(t) * v[k]);
+                float sx = 0, sy = 0;
+                if (!project(point, sx, sy))
+                    return;
+                gizmo.points[axis][i][0] = sx;
+                gizmo.points[axis][i][1] = sy;
+            }
+            for (int i = 0; i < kSegments; ++i) {
+                const int next = (i + 1) % kSegments;
+                AppendLineF(out, gizmo.points[axis][i][0], gizmo.points[axis][i][1],
+                            gizmo.points[axis][next][0], gizmo.points[axis][next][1], color);
+                ++count;
+            }
+            for (int i = 0; i < 3; ++i)
+                gizmo.axisWorld[axis][i] = a[i];
+        }
+        // White outer circle (screen space, view-aligned ring).
+        const float cx = static_cast<float>(bone.screenX);
+        const float cy = static_cast<float>(bone.screenY);
+        for (int i = 0; i < kSegments; ++i) {
+            const float t0 = 6.2831853f * i / kSegments;
+            const float t1 = 6.2831853f * (i + 1) / kSegments;
+            AppendLineF(out, cx + (kRadiusPx + 10) * std::cos(t0),
+                        cy + (kRadiusPx + 10) * std::sin(t0),
+                        cx + (kRadiusPx + 10) * std::cos(t1),
+                        cy + (kRadiusPx + 10) * std::sin(t1), 0xC0FFFFFFu);
+            ++count;
+        }
+        gizmo.centerX = bone.screenX;
+        gizmo.centerY = bone.screenY;
+        gizmo.radiusPx = kRadiusPx;
+        gizmo.visible = true;
+    }
+
     void DrawLines(MMDApp& app, IDirect3DVertexBuffer9* buffer) const {
         const UINT incoming = app.LineOverlayPrimitiveCount();
         if (!buffer || incoming >= kLineCapacity)
@@ -381,6 +523,7 @@ struct BoneOverlay {
             if (LineVisible(bone))
                 DrawBone(out, count, model.selectedBone, bone, 0xFFFF3232u, false);
         }
+        DrawRotationGizmo(app, out, count);
         DumpVertexBatch("line", data, count - incoming, kLineBytes);
         buffer->Unlock();
         // MMD adds the absolute line counter returned by bone drawing to the existing count.
@@ -449,7 +592,7 @@ void DrawViewportControls(MMDApp& app, OverlayBatch& batch, float scale) {
     if (app.CameraMode() == 0) {
         const float x = static_cast<float>(app.ViewportToolCenterX());
         const float y = static_cast<float>(app.ViewportToolCenterY());
-        if (app.EditMode() == ViewportEditMode::Rotate) {
+        if (false && app.EditMode() == ViewportEditMode::Rotate) { // replaced by rotation gizmo rings
             float u0 = 0.5f;
             float v0 = 0.5f;
             if (operation == ViewportToolAction::BoneRotateHorizontal) {

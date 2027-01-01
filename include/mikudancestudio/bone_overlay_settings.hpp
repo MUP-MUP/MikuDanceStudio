@@ -70,4 +70,22 @@ inline void SaveBoneOverlaySettings() {
     fclose(stream);
 }
 
+// Rotation gizmo (Blender-style rings) shared state: written by the
+// overlay renderer each frame (projected ring points for hit-testing),
+// read by viewport input. Header-only static, like the multipliers.
+struct RotationGizmoState {
+    bool visible = false;
+    int centerX = 0;
+    int centerY = 0;
+    float radiusPx = 70.0f;
+    float points[3][64][2] = {};
+    float axisWorld[3][3] = {};
+    int previousEditMode = 0; // ViewportEditMode to restore after drag
+};
+
+inline RotationGizmoState& RotationGizmo() {
+    static RotationGizmoState state;
+    return state;
+}
+
 } // namespace mikudancestudio

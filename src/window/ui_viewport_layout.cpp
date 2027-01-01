@@ -5,11 +5,54 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <cstring>
+#include <string>
 
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
 
 namespace mikudancestudio {
+
+
+void SyncViewportMirrorControls(MMDApp* app) {
+    const HWND window = app->MainWindow();
+    if (!window)
+        return;
+    if (HWND button = GetDlgItem(window, panel::kViewportSelectButton))
+        SendMessageW(button, BM_SETCHECK,
+                     app->EditMode() == ViewportEditMode::Bone ? BST_CHECKED
+                                                               : BST_UNCHECKED,
+                     0);
+    HWND source = GetDlgItem(window, panel::kMainComboModel);
+    HWND mirror = GetDlgItem(window, panel::kViewportModelCombo);
+    if (!source || !mirror)
+        return;
+    const int count = static_cast<int>(SendMessageA(source, CB_GETCOUNT, 0, 0));
+    const int mirrorCount = static_cast<int>(SendMessageA(mirror, CB_GETCOUNT, 0, 0));
+    bool same = count == mirrorCount;
+    if (same) {
+        for (int i = 0; i < count; ++i) {
+            char a[256] = {}, b[256] = {};
+            SendMessageA(source, CB_GETLBTEXT, i, reinterpret_cast<LPARAM>(a));
+            SendMessageA(mirror, CB_GETLBTEXT, i, reinterpret_cast<LPARAM>(b));
+            if (std::strcmp(a, b) != 0) {
+                same = false;
+                break;
+            }
+        }
+    }
+    if (!same) {
+        SendMessageA(mirror, CB_RESETCONTENT, 0, 0);
+        for (int i = 0; i < count; ++i) {
+            char text[256] = {};
+            SendMessageA(source, CB_GETLBTEXT, i, reinterpret_cast<LPARAM>(text));
+            SendMessageA(mirror, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
+        }
+    }
+    const int selection = static_cast<int>(SendMessageA(source, CB_GETCURSEL, 0, 0));
+    if (selection != static_cast<int>(SendMessageA(mirror, CB_GETCURSEL, 0, 0)))
+        SendMessageA(mirror, CB_SETCURSEL, selection, 0);
+}
 
 void LayoutViewportPanels(MMDApp* app) {
     const HWND window = app->ViewportWindow();
@@ -55,6 +98,8 @@ void LayoutViewportPanels(MMDApp* app) {
         hide(panel::kSelfShadowCheckbox);
         hide(panel::kFrameVolumeCheckbox);
         hide(panel::kCoordAxisCheckbox);
+        hide(panel::kViewportSelectButton);
+        hide(panel::kViewportModelCombo);
         return;
     }
 
@@ -104,6 +149,24 @@ void LayoutViewportPanels(MMDApp* app) {
     move(panel::kSetGoToFrameButton, setX, row1, 40, 20);
     move(panel::kGotoFrameEdit, setX + 43, row1 + 3, 35, 14);
     move(panel::kGoToFrameButton, setX + 81, row1, 40, 20);
+
+    // Viewport mirrors: モデル操作 combo top-right; 選択 button above
+    // the local/global label (drawn at right-130..right-10,
+    // bottom-115..bottom-85 in viewScale units).
+    {
+        const auto& view = app->ViewportRect();
+        const float scale =
+            app->Renderer() && app->Renderer()->viewScale > 0.0f
+                ? app->Renderer()->viewScale
+                : 1.0f;
+        move(panel::kViewportModelCombo, view.right - 208, view.top + 8, 200, 300);
+        move(panel::kViewportSelectButton,
+             view.right - static_cast<int>(130 * scale),
+             view.bottom - static_cast<int>(150 * scale), 70, 26);
+        ShowWindow(GetDlgItem(window, panel::kViewportModelCombo), SW_SHOW);
+        ShowWindow(GetDlgItem(window, panel::kViewportSelectButton), SW_SHOW);
+        SyncViewportMirrorControls(app);
+    }
 
     RefreshVisibleControls(window, panel::kModelEditToggle, panel::kCoordAxisCheckbox);
     hide(panel::kInfoCheckbox);

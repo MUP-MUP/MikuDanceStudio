@@ -1,6 +1,7 @@
 #include "mikudancestudio/bone_axis.hpp"
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
+#include "mikudancestudio/bone_overlay_settings.hpp"
 #include "bone_selection.hpp"
 #include "pump_input.hpp"
 
@@ -216,6 +217,34 @@ void MoveAlongAxis(MMDApp& app, mdl::ModelRecord& model, int axis) {
 }
 
 float RotationAngle(MMDApp& app, Drag mode) {
+    if (mode >= Drag::GizmoRotateX && mode <= Drag::GizmoRotateZ) {
+        // Follow the ring: screen angle around the bone centre.
+        // Screen Y is down, so a positive (clockwise) screen angle is a
+        // negative rotation about an axis pointing at the viewer.
+        // Half-angle convention matches the existing ring handle.
+        const auto ringAngle = [&](int x, int y) {
+            const float dx = static_cast<float>(x - app.ViewportToolDragOriginX());
+            const float dy = static_cast<float>(y - app.ViewportToolDragOriginY());
+            return std::atan2(dy, dx);
+        };
+        float delta = ringAngle(app.MouseX(), app.MouseY()) -
+                      ringAngle(app.PreviousMouseX(), app.PreviousMouseY());
+        if (delta > 3.14159265f)
+            delta -= 6.2831853f;
+        if (delta < -3.14159265f)
+            delta += 6.2831853f;
+        const int axis = int(mode) - int(Drag::GizmoRotateX);
+        const float* axisWorld = RotationGizmo().axisWorld[axis];
+        const float pitch = -app.CameraPitch(), yaw = -app.CameraYaw();
+        // World direction pointing from the scene toward the viewer.
+        const float towardViewer[3] = {Sin(yaw) * Cos(pitch), -Sin(pitch),
+                                       Cos(yaw) * Cos(pitch)};
+        const float facing = axisWorld[0] * towardViewer[0] +
+                             axisWorld[1] * towardViewer[1] +
+                             axisWorld[2] * towardViewer[2];
+        const float sign = facing >= 0.0f ? -1.0f : 1.0f;
+        return ScaleDrag(app, sign * delta * 0.5f, 5);
+    }
     if (mode == Drag::ViewAxisRotateZ) {
         const auto ringAngle = [&](int x, int y) {
             const Scalar dx = x - app.ViewportToolDragOriginX();
@@ -243,7 +272,9 @@ Vector RotationAxis(MMDApp& app, const mdl::ModelRecord& model, Drag mode) {
     case Drag::ViewAxisRotateZ:
         return ToBone(bone, {Sin(yaw) * Cos(pitch), -Sin(pitch), Cos(yaw) * Cos(pitch)});
     default:
-        const int axis = int(mode) - int(Drag::AxisRotateX);
+        const int axis = mode >= Drag::GizmoRotateX
+                             ? int(mode) - int(Drag::GizmoRotateX)
+                             : int(mode) - int(Drag::AxisRotateX);
         if (app.state.coordinateSystem == ViewportCoordinates::World)
             return {bone.matWorld[axis], bone.matWorld[4 + axis], bone.matWorld[8 + axis]};
         return Normalize(ToBone(bone, LocalAxisInWorld(model, axis, 1)));
@@ -277,7 +308,8 @@ void RotateSelection(mdl::ModelRecord& model, const Vector& axis, float angle) {
 
 void BoneEditModes(MMDApp* app) {
     const auto mode = app->InteractionDragMode();
-    if (mode < Drag::ViewAxisRotateX || mode > Drag::AxisMoveZ)
+    if (mode < Drag::ViewAxisRotateX ||
+        (mode > Drag::AxisMoveZ && mode < Drag::GizmoRotateX))
         return;
     if (app->FrameCopyOrPhysicsDialog()) {
         if (mode >= Drag::AxisMoveX) {
@@ -294,7 +326,7 @@ void BoneEditModes(MMDApp* app) {
     auto* model = app->SelectedModel();
     if (!HasActiveBone(model))
         return;
-    if (mode >= Drag::AxisMoveX) {
+    if (mode >= Drag::AxisMoveX && mode <= Drag::AxisMoveZ) {
         MoveAlongAxis(*app, *model, int(mode) - int(Drag::AxisMoveX));
     } else if (mode >= Drag::BoneMoveHorizontal) {
         MoveInView(*app, *model, mode);

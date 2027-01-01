@@ -6,6 +6,7 @@ namespace mikudancestudio {
 class MMDApp;
 
 void LayoutViewportPanels(MMDApp* app);
+void SyncViewportMirrorControls(MMDApp* app);
 
 inline void RefreshVisibleControls(HWND parent, int first, int last) {
     for (int id = first; id <= last; ++id) {

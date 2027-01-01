@@ -12,6 +12,7 @@
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
+#include "mikudancestudio/bone_overlay_settings.hpp"
 #include "bone_selection.hpp"
 #include "pump_input.hpp"
 #include "../window/panel_number.hpp"
@@ -72,7 +73,40 @@ ViewportToolAction ViewportToolAtPoint(MMDApp* app, int clientWidth) {
             break;
         }
 
-        if (app->EditMode() == ViewportEditMode::Rotate) {
+        if (operation == ViewportToolAction::None && app->CameraMode() == 0 &&
+            (app->EditMode() == ViewportEditMode::Bone ||
+             app->EditMode() == ViewportEditMode::Rotate) &&
+            RotationGizmo().visible) {
+            const auto& gizmo = RotationGizmo();
+            float best = 8.0f * 8.0f; // within 8 px of a ring
+            int bestAxis = -1;
+            for (int axis = 0; axis < 3; ++axis) {
+                for (int i = 0; i < 64; ++i) {
+                    const int next = (i + 1) % 64;
+                    const float x0 = gizmo.points[axis][i][0];
+                    const float y0 = gizmo.points[axis][i][1];
+                    const float dx = gizmo.points[axis][next][0] - x0;
+                    const float dy = gizmo.points[axis][next][1] - y0;
+                    const float length2 = dx * dx + dy * dy;
+                    float t = length2 > 0.0f
+                                  ? ((x - x0) * dx + (y - y0) * dy) / length2
+                                  : 0.0f;
+                    t = std::clamp(t, 0.0f, 1.0f);
+                    const float ex = x - (x0 + t * dx);
+                    const float ey = y - (y0 + t * dy);
+                    const float dist2 = ex * ex + ey * ey;
+                    if (dist2 < best) {
+                        best = dist2;
+                        bestAxis = axis;
+                    }
+                }
+            }
+            if (bestAxis >= 0)
+                operation = static_cast<ViewportToolAction>(
+                    static_cast<int>(ViewportToolAction::GizmoRotateX) + bestAxis);
+        }
+        if (app->EditMode() == ViewportEditMode::Rotate &&
+            operation == ViewportToolAction::None) {
             const int cx = app->ViewportToolCenterX();
             const int cy = app->ViewportToolCenterY();
             const auto px = std::int64_t{x} - cx;
@@ -319,6 +353,22 @@ void BeginViewportToolDrag(MMDApp* app, ViewportToolAction operation) {
             app->state.ignoreMouseMovesOverViewControls = 1;
             break;
         }
+    } else if (operation >= ViewportToolAction::GizmoRotateX &&
+               operation <= ViewportToolAction::GizmoRotateZ) {
+        const int axis = int(operation) - int(ViewportToolAction::GizmoRotateX);
+        app->InteractionDragMode() = static_cast<ViewportDragMode>(
+            int(ViewportDragMode::GizmoRotateX) + axis);
+        app->ViewportToolDragOriginX() = RotationGizmo().centerX;
+        app->ViewportToolDragOriginY() = RotationGizmo().centerY;
+        RotationGizmo().previousEditMode = static_cast<int>(app->EditMode());
+        // Undo snapshots the selection set; make sure the active bone
+        // is in it (it normally is when picked in the viewport).
+        if (auto* model = app->SelectedModel();
+            model && model->boneSelection && model->selectedBone >= 0 &&
+            model->selectedBone < static_cast<int>(model->boneCount))
+            model->boneSelection[model->selectedBone] |= 1;
+        app->EditMode() = ViewportEditMode::ToolDrag;
+        PushBoneEditUndo(app);
     } else if (operation == ViewportToolAction::CycleCoordinateSystem) {
         app->CycleViewportCoordinates();
     } else if (operation == ViewportToolAction::None && app->PlaybackActive() == 0) {
@@ -350,7 +400,10 @@ void EndViewportToolDrag(MMDApp* app, int clientWidth) {
         RestoreViewportToolCursorPosition(app, viewOperation, clientWidth);
         ShowViewportCursor();
     } else if (mode != ViewportDragMode::None) {
-        if (mode >= ViewportDragMode::ViewAxisRotateX && mode <= ViewportDragMode::ViewAxisRotateZ)
+        if (mode >= ViewportDragMode::GizmoRotateX && mode <= ViewportDragMode::GizmoRotateZ)
+            app->EditMode() =
+                static_cast<ViewportEditMode>(RotationGizmo().previousEditMode);
+        else if (mode >= ViewportDragMode::ViewAxisRotateX && mode <= ViewportDragMode::ViewAxisRotateZ)
             app->EditMode() = ViewportEditMode::Rotate;
         else if (mode >= ViewportDragMode::BoneMoveHorizontal &&
                  mode <= ViewportDragMode::BoneMoveScreenPlane)
@@ -459,10 +512,11 @@ void UpdateViewportDrag(MMDApp* app) {
     if (!ViewportInputEnabled(*app) || !app->LeftMouseButtonHeld())
         return;
     const auto mode = app->InteractionDragMode();
-    if (mode <= ViewportDragMode::None || mode > ViewportDragMode::AngleAdjustZ)
+    if (mode <= ViewportDragMode::None ||
+        (mode > ViewportDragMode::AngleAdjustZ && mode < ViewportDragMode::GizmoRotateX))
         return;
 
-    if (mode <= ViewportDragMode::AxisMoveZ)
+    if (mode >= ViewportDragMode::GizmoRotateX || mode <= ViewportDragMode::AxisMoveZ)
         BoneEditModes(app);
     else if (mode <= ViewportDragMode::CameraAdjustZ)
         ModeCameraAdjust(app, int(mode) - int(ViewportDragMode::CameraAdjustX));

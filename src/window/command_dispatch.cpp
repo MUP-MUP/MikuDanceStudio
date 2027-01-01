@@ -16,6 +16,7 @@
 #include "mikudancestudio/ported_funcs.hpp"
 #include "editor_state.hpp"
 #include "panel_input.hpp"
+#include "panel_layout.hpp"
 
 namespace mikudancestudio {
 namespace {
@@ -154,6 +155,16 @@ void HandleComboSelection(MMDApp& app, HWND combo) {
         return static_cast<int>(SendMessageA(combo, CB_GETCURSEL, 0, 0));
     };
     switch (id) {
+    case panel::kViewportModelCombo: {
+        if (app.EnglishNameDialog())
+            return;
+        // Mirror of モデル操作: copy the choice to the original combo
+        // and run the same selection path.
+        SendDlgItemMessageA(window, panel::kMainComboModel, CB_SETCURSEL,
+                            selection(), 0);
+        ApplyModelComboSelection(&app);
+        break;
+    }
     case panel::kMainComboModel:
         if (app.EnglishNameDialog())
             return;
@@ -223,10 +234,16 @@ void HandleComboSelection(MMDApp& app, HWND combo) {
 } // namespace
 
 void CommandDispatch(HWND sender, WPARAM command) {
+    if (HIWORD(command) == CBN_DROPDOWN &&
+        LOWORD(command) == panel::kViewportModelCombo)
+        SyncViewportMirrorControls(g_Block);
     if (DispatchCommand(*g_Block, LOWORD(command)))
         return;
     if (HIWORD(command) == CBN_SELCHANGE)
         HandleComboSelection(*g_Block, sender);
+    // Keep viewport mirrors (選択 button / モデル操作 combo) in sync
+    // after any panel command.
+    SyncViewportMirrorControls(g_Block);
 }
 
 } // namespace mikudancestudio

@@ -50,6 +50,9 @@ enum class ViewportDragMode : std::int32_t {
     AngleAdjustX = 16,
     AngleAdjustY = 17,
     AngleAdjustZ = 18,
+    GizmoRotateX = 19,
+    GizmoRotateY = 20,
+    GizmoRotateZ = 21,
 };
 
 enum class ViewportToolAction : std::int32_t {
@@ -75,6 +78,9 @@ enum class ViewportToolAction : std::int32_t {
     AngleAdjustY = 19,
     AngleAdjustZ = 20,
     CycleCoordinateSystem = 21,
+    GizmoRotateX = 22,
+    GizmoRotateY = 23,
+    GizmoRotateZ = 24,
 };
 
 // The model and camera panels share these six button positions.

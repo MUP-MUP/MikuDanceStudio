@@ -28,6 +28,7 @@
 #include "mikudancestudio/menu_commands.h"
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/panel_controls.hpp"
+#include "panel_layout.hpp"
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
 #include "../model/bone_position.hpp"
@@ -1184,20 +1185,8 @@ bool HandleDarkMenuDrawItem(void* drawItemStruct) {
             DrawTextW(dc, display.c_str() + tab + 1, -1, &accelRect,
                       DT_RIGHT | DT_VCENTER | DT_SINGLELINE | prefixFlag);
         }
-        if (item->hasSubmenu) {
-            const int cx = rect.right - 14;
-            const int cy = (rect.top + rect.bottom) / 2;
-            const POINT arrow[3] = {{cx - 3, cy - 4}, {cx - 3, cy + 4}, {cx + 2, cy}};
-            HBRUSH brush = CreateSolidBrush(textColor);
-            HPEN pen = CreatePen(PS_SOLID, 1, textColor);
-            HGDIOBJ oldBrush = SelectObject(dc, brush);
-            HGDIOBJ oldPen = SelectObject(dc, pen);
-            Polygon(dc, arrow, 3);
-            SelectObject(dc, oldPen);
-            SelectObject(dc, oldBrush);
-            DeleteObject(pen);
-            DeleteObject(brush);
-        }
+        // Submenu arrow: Windows draws it itself after owner-draw;
+        // drawing our own here produced a double triangle.
     }
     SelectObject(dc, oldFont);
     return true;
@@ -1489,8 +1478,6 @@ void SetupCustomMenus(MMDApp* app) {
                 english ? L"Size" : L"サイズ");
     AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(pipMenu),
                 english ? L"Camera PiP" : L"カメラ小窓");
-    AppendMenuW(g_optionsMenu, MF_STRING, MDS_CMD_FACE_CHECK_TOGGLE,
-                english ? L"Face check" : L"表情確認");
     HMENU morphMenu = CreatePopupMenu();
     AppendMenuW(morphMenu, MF_STRING, MDS_CMD_MORPH_WINDOW_TOGGLE,
                 english ? L"Show morph window" : L"モーフ窓を表示");
@@ -1566,6 +1553,35 @@ void SetupCustomMenus(MMDApp* app) {
             if (HWND ref = GetDlgItem(window, panel::kCopyFramesButton))
                 SendMessageW(button, WM_SETFONT,
                              SendMessageW(ref, WM_GETFONT, 0, 0), TRUE);
+        }
+    }
+    // Viewport mirrors: 選択 button (bottom-right, above local/global)
+    // and モデル操作 combo (top-right). Positioned/synced by
+    // LayoutViewportPanels / SyncViewportMirrorControls.
+    if (!GetDlgItem(window, panel::kViewportSelectButton)) {
+        HWND button = CreateWindowExW(
+            0, L"BUTTON", english ? L"select" : L"選択",
+            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 70, 26,
+            window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(panel::kViewportSelectButton)),
+            static_cast<HINSTANCE>(app->HInstance()), nullptr);
+        if (button) {
+            if (HWND ref = GetDlgItem(window, panel::kBoneSelectRadio))
+                SendMessageW(button, WM_SETFONT, SendMessageW(ref, WM_GETFONT, 0, 0),
+                             TRUE);
+        }
+    }
+    if (!GetDlgItem(window, panel::kViewportModelCombo)) {
+        HWND combo = CreateWindowExW(
+            0, L"COMBOBOX", nullptr,
+            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 0, 200, 300,
+            window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(panel::kViewportModelCombo)),
+            static_cast<HINSTANCE>(app->HInstance()), nullptr);
+        if (combo) {
+            if (HWND ref = GetDlgItem(window, panel::kMainComboModel))
+                SendMessageW(combo, WM_SETFONT, SendMessageW(ref, WM_GETFONT, 0, 0),
+                             TRUE);
         }
     }
     const struct {
@@ -1881,94 +1897,102 @@ LRESULT CALLBACK SettingsDialogProc(HWND hwnd, UINT message, WPARAM wParam,
         const HINSTANCE instance = create->hInstance;
         const bool english = state->app->EnglishUI() != 0;
         CreateWindowExW(0, L"STATIC", L"Alembic",
-                        WS_CHILD | WS_VISIBLE, 12, 10, 200, 18, hwnd, nullptr, instance,
+                        WS_CHILD | WS_VISIBLE, 17, 14, 290, 26, hwnd, nullptr, instance,
                         nullptr);
         CreateWindowExW(0, L"STATIC",
                         english ? L"Default save folder" : L"デフォルト保存先",
-                        WS_CHILD | WS_VISIBLE, 12, 34, 200, 18, hwnd, nullptr, instance,
+                        WS_CHILD | WS_VISIBLE, 17, 49, 290, 26, hwnd, nullptr, instance,
                         nullptr);
         state->folderEdit = CreateWindowExW(
             WS_EX_CLIENTEDGE, L"EDIT",
             files::AlembicDefaultFolder(*state->app).c_str(),
-            WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_TABSTOP, 12, 56, 360, 24, hwnd,
+            WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_TABSTOP, 17, 81, 522, 35, hwnd,
             nullptr, instance, nullptr);
         CreateWindowExW(0, L"BUTTON", english ? L"Browse..." : L"参照...",
-                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 56, 80,
-                        24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(1001)),
+                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 551, 81, 116, 35, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(1001)),
                         instance, nullptr);
         CreateWindowExW(0, L"BUTTON", english ? L"Clear" : L"クリア",
-                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 86, 80,
-                        24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(1002)),
+                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 551, 125, 116, 35, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(1002)),
                         instance, nullptr);
         CreateWindowExW(0, L"STATIC",
                         english ? L"(empty: previous folder)"
                                 : L"（空欄の場合は前回のフォルダ）",
-                        WS_CHILD | WS_VISIBLE, 12, 86, 300, 18, hwnd, nullptr, instance,
+                        WS_CHILD | WS_VISIBLE, 17, 125, 435, 26, hwnd, nullptr, instance,
                         nullptr);
         CreateWindowExW(0, L"STATIC",
                         english ? L"Settings folder (%APPDATA%)" : L"設定フォルダ（%APPDATA%）",
-                        WS_CHILD | WS_VISIBLE, 12, 126, 300, 18, hwnd, nullptr, instance,
+                        WS_CHILD | WS_VISIBLE, 17, 183, 435, 26, hwnd, nullptr, instance,
                         nullptr);
         CreateWindowExW(0, L"STATIC", SettingsFolder(state->app->ExeDir()).c_str(),
-                        WS_CHILD | WS_VISIBLE | SS_PATHELLIPSIS, 12, 146, 360, 18, hwnd,
+                        WS_CHILD | WS_VISIBLE | SS_PATHELLIPSIS, 17, 212, 522, 26, hwnd,
                         nullptr, instance, nullptr);
         CreateWindowExW(0, L"BUTTON", english ? L"Open" : L"開く",
-                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 142, 80,
-                        24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(1003)),
+                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 551, 206, 116, 35, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(1003)),
                         instance, nullptr);
         LoadBoneOverlaySettings();
         CreateWindowExW(0, L"STATIC",
                         english ? L"Bone overlay (world-size, %)" : L"ボーン表示（モデル基準サイズ、%）",
-                        WS_CHILD | WS_VISIBLE, 12, 186, 360, 18, hwnd, nullptr, instance,
+                        WS_CHILD | WS_VISIBLE, 17, 270, 522, 26, hwnd, nullptr, instance,
                         nullptr);
         CreateWindowExW(0, L"STATIC",
                         english ? L"Bone thickness" : L"ボーンの太さ",
-                        WS_CHILD | WS_VISIBLE, 12, 212, 160, 18, hwnd, nullptr, instance,
+                        WS_CHILD | WS_VISIBLE, 17, 307, 232, 26, hwnd, nullptr, instance,
                         nullptr);
         wchar_t percent[32] = {};
         swprintf_s(percent, L"%d", static_cast<int>(BoneThicknessMultiplier() * 100.0f + 0.5f));
         state->boneThicknessEdit = CreateWindowExW(
             WS_EX_CLIENTEDGE, L"EDIT", percent,
-            WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, 180, 208, 70,
-            24, hwnd, nullptr, instance, nullptr);
+            WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, 261, 302, 102, 35, hwnd, nullptr, instance, nullptr);
         CreateWindowExW(0, L"STATIC",
                         english ? L"Marker size (circle/square)" : L"マーカーの大きさ（円・四角）",
-                        WS_CHILD | WS_VISIBLE, 12, 244, 160, 18, hwnd, nullptr, instance,
+                        WS_CHILD | WS_VISIBLE, 17, 354, 232, 26, hwnd, nullptr, instance,
                         nullptr);
         swprintf_s(percent, L"%d", static_cast<int>(BoneMarkerMultiplier() * 100.0f + 0.5f));
         state->boneMarkerEdit = CreateWindowExW(
             WS_EX_CLIENTEDGE, L"EDIT", percent,
-            WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, 180, 240, 70,
-            24, hwnd, nullptr, instance, nullptr);
+            WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, 261, 348, 102, 35, hwnd, nullptr, instance, nullptr);
         CreateWindowExW(0, L"STATIC",
                         english ? L"(25-300, 100 = default)" : L"（25〜300、100が標準）",
-                        WS_CHILD | WS_VISIBLE, 262, 244, 200, 18, hwnd, nullptr, instance,
+                        WS_CHILD | WS_VISIBLE, 380, 354, 290, 26, hwnd, nullptr, instance,
                         nullptr);
         LoadViewPresetFov();
         CreateWindowExW(0, L"STATIC",
                         english ? L"Viewpoint preset FOV (degrees)"
                                 : L"視点切替時の視野角（度）",
-                        WS_CHILD | WS_VISIBLE, 12, 276, 200, 18, hwnd, nullptr,
+                        WS_CHILD | WS_VISIBLE, 17, 400, 290, 26, hwnd, nullptr,
                         instance, nullptr);
         swprintf_s(percent, L"%d", static_cast<int>(ViewPresetFov() + 0.5f));
         state->viewFovEdit = CreateWindowExW(
             WS_EX_CLIENTEDGE, L"EDIT", percent,
-            WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, 220, 272,
-            70, 24, hwnd, nullptr, instance, nullptr);
+            WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, 319, 394, 102, 35, hwnd, nullptr, instance, nullptr);
         CreateWindowExW(0, L"STATIC",
                         english ? L"(1-125, default 30)" : L"（1〜125、標準30）",
-                        WS_CHILD | WS_VISIBLE, 300, 276, 160, 18, hwnd, nullptr,
+                        WS_CHILD | WS_VISIBLE, 435, 400, 232, 26, hwnd, nullptr,
                         instance, nullptr);
         CreateWindowExW(0, L"BUTTON", L"OK",
-                        WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 292, 316,
-                        80, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)),
+                        WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 423, 458, 116, 38, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)),
                         instance, nullptr);
         CreateWindowExW(0, L"BUTTON", english ? L"Cancel" : L"キャンセル",
-                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 380, 316, 80,
-                        26, hwnd,
+                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 551, 458, 116, 38, hwnd,
                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), instance,
                         nullptr);
         EnumChildWindows(hwnd, DarkenChild, 0);
+        {
+            static HFONT settingsFont = CreateFontW(
+                -17, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                DEFAULT_PITCH | FF_DONTCARE, L"Yu Gothic UI");
+            if (settingsFont) {
+                EnumChildWindows(
+                    hwnd,
+                    [](HWND child, LPARAM font) -> BOOL {
+                        SendMessageW(child, WM_SETFONT,
+                                     static_cast<WPARAM>(font), TRUE);
+                        return TRUE;
+                    },
+                    reinterpret_cast<LPARAM>(settingsFont));
+            }
+        }
         return 0;
     }
     if (message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT) {
@@ -2095,7 +2119,7 @@ void ShowSettingsDialog(MMDApp* app) {
         WS_EX_DLGMODALFRAME, L"MdsSettingsDialog",
         app->EnglishUI() ? L"Settings" : L"設定",
         WS_POPUP | WS_CAPTION | WS_SYSMENU, parentRect.left + 200,
-        parentRect.top + 200, 492, 386, parent, nullptr, instance, &state);
+        parentRect.top + 160, 714, 560, parent, nullptr, instance, &state);
     if (!dialog)
         return;
     EnableWindow(parent, FALSE);
@@ -2129,6 +2153,14 @@ bool HandleCustomMenuCommand(MMDApp* app, int id) {
         CheckDlgButton(app->MainWindow(), panel::kCenterPlayButton,
                        IsDlgButtonChecked(app->MainWindow(), panel::kPlayButton));
         return false;
+    }
+    if (id == panel::kViewportSelectButton) {
+        // Mirror of ボーン操作 > 選択: check the original radio and run
+        // its command; sync refreshes this button's checked state.
+        CheckDlgButton(app->MainWindow(), panel::kBoneSelectRadio, BST_CHECKED);
+        SendMessageW(app->MainWindow(), WM_COMMAND, panel::kBoneSelectRadio, 0);
+        SyncViewportMirrorControls(app);
+        return true;
     }
     if (id == MDS_CMD_LOAD_MOTION_RETARGET) {
         wchar_t path[MAX_PATH] = {};
