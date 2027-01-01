@@ -366,7 +366,7 @@ void AddControl(std::vector<BYTE>& buffer, DWORD style, short x, short y, short 
 bool AskRange(HWND owner, RangeRequest& request) {
     std::vector<BYTE> buffer;
     DLGTEMPLATE dialog{};
-    dialog.style = DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    dialog.style = DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU;
     dialog.cdit = 11;
     dialog.x = 0;
     dialog.y = 0;

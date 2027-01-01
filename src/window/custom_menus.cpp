@@ -1813,9 +1813,24 @@ bool ShowThinDialog(MMDApp& app, ThinDialogState& state) {
     HWND parent = app.MainWindow();
     RECT parentRect{};
     GetWindowRect(parent, &parentRect);
+    int dialogX = 0, dialogY = 0;
+    {
+        // Centre on the main window, clamped to its monitor work area.
+        dialogX = parentRect.left + ((parentRect.right - parentRect.left) - 256) / 2;
+        dialogY = parentRect.top + ((parentRect.bottom - parentRect.top) - 168) / 2;
+        MONITORINFO mi{sizeof(mi)};
+        if (GetMonitorInfoW(MonitorFromRect(&parentRect, MONITOR_DEFAULTTONEAREST), &mi)) {
+            dialogX = std::clamp(dialogX, static_cast<int>(mi.rcWork.left),
+                                 std::max(static_cast<int>(mi.rcWork.left),
+                                          static_cast<int>(mi.rcWork.right) - 256));
+            dialogY = std::clamp(dialogY, static_cast<int>(mi.rcWork.top),
+                                 std::max(static_cast<int>(mi.rcWork.top),
+                                          static_cast<int>(mi.rcWork.bottom) - 168));
+        }
+    }
     HWND dialog = CreateWindowExW(
         WS_EX_DLGMODALFRAME, L"MdsThinKeysDialog", L"キー間引き",
-        WS_POPUP | WS_CAPTION | WS_SYSMENU, parentRect.left + 200, parentRect.top + 200, 256, 168,
+        WS_POPUP | WS_CAPTION | WS_SYSMENU, dialogX, dialogY, 256, 168,
         parent, nullptr, instance, &state);
     if (!dialog)
         return false;
@@ -2139,11 +2154,26 @@ void ShowSettingsDialog(MMDApp* app) {
     HWND parent = app->MainWindow();
     RECT parentRect{};
     GetWindowRect(parent, &parentRect);
+    int dialogX = 0, dialogY = 0;
+    {
+        // Centre on the main window, clamped to its monitor work area.
+        dialogX = parentRect.left + ((parentRect.right - parentRect.left) - 714) / 2;
+        dialogY = parentRect.top + ((parentRect.bottom - parentRect.top) - 560) / 2;
+        MONITORINFO mi{sizeof(mi)};
+        if (GetMonitorInfoW(MonitorFromRect(&parentRect, MONITOR_DEFAULTTONEAREST), &mi)) {
+            dialogX = std::clamp(dialogX, static_cast<int>(mi.rcWork.left),
+                                 std::max(static_cast<int>(mi.rcWork.left),
+                                          static_cast<int>(mi.rcWork.right) - 714));
+            dialogY = std::clamp(dialogY, static_cast<int>(mi.rcWork.top),
+                                 std::max(static_cast<int>(mi.rcWork.top),
+                                          static_cast<int>(mi.rcWork.bottom) - 560));
+        }
+    }
     HWND dialog = CreateWindowExW(
         WS_EX_DLGMODALFRAME, L"MdsSettingsDialog",
         app->EnglishUI() ? L"Settings" : L"設定",
-        WS_POPUP | WS_CAPTION | WS_SYSMENU, parentRect.left + 200,
-        parentRect.top + 160, 714, 560, parent, nullptr, instance, &state);
+        WS_POPUP | WS_CAPTION | WS_SYSMENU, dialogX, dialogY, 714, 560, parent,
+        nullptr, instance, &state);
     if (!dialog)
         return;
     EnableWindow(parent, FALSE);

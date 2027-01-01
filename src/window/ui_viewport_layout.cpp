@@ -18,11 +18,14 @@ void SyncViewportMirrorControls(MMDApp* app) {
     const HWND window = app->MainWindow();
     if (!window)
         return;
-    if (HWND button = GetDlgItem(window, panel::kViewportSelectButton))
+    if (HWND button = GetDlgItem(window, panel::kViewportSelectButton)) {
+        // Hidden while playing; restored when playback stops.
+        ShowWindow(button, app->PlaybackActive() ? SW_HIDE : SW_SHOW);
         SendMessageW(button, BM_SETCHECK,
                      app->EditMode() == ViewportEditMode::Bone ? BST_CHECKED
                                                                : BST_UNCHECKED,
                      0);
+    }
     HWND source = GetDlgItem(window, panel::kMainComboModel);
     HWND mirror = GetDlgItem(window, panel::kViewportModelCombo);
     if (!source || !mirror)
@@ -170,8 +173,11 @@ void LayoutViewportPanels(MMDApp* app) {
             if (!control)
                 continue;
             EnableWindow(control, TRUE);
+            const bool hideForPlayback =
+                id == panel::kViewportSelectButton && app->PlaybackActive();
             SetWindowPos(control, HWND_TOP, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                         SWP_NOMOVE | SWP_NOSIZE |
+                             (hideForPlayback ? SWP_HIDEWINDOW : SWP_SHOWWINDOW));
         }
         SyncViewportMirrorControls(app);
     }

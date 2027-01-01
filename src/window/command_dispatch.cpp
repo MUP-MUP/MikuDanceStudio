@@ -239,7 +239,13 @@ void CommandDispatch(HWND sender, WPARAM command) {
     // them through the generic path left them dead in build #81.
     if (LOWORD(command) == panel::kViewportSelectButton &&
         HIWORD(command) == BN_CLICKED) {
-        CheckDlgButton(g_Block->MainWindow(), panel::kBoneSelectRadio, BST_CHECKED);
+        // Toggle: the panel handler flips EditMode based on the
+        // radio's check state, so set it to the opposite of the
+        // current mode (on -> off returns to ViewportEditMode::None,
+        // matching the ボーン操作 radio behaviour).
+        const bool turnOn = g_Block->EditMode() != ViewportEditMode::Bone;
+        CheckDlgButton(g_Block->MainWindow(), panel::kBoneSelectRadio,
+                       turnOn ? BST_CHECKED : BST_UNCHECKED);
         SendMessageW(g_Block->MainWindow(), WM_COMMAND, panel::kBoneSelectRadio, 0);
         SyncViewportMirrorControls(g_Block);
         return;

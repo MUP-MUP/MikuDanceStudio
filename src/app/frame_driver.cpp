@@ -311,6 +311,11 @@ void FrameDriver(MMDApp* app) {
         // Present ignores child clipping, so repaint them on top.
         if (SUCCEEDED(hr) && !s.RecordingWindow() && !s.FullscreenMode() &&
             s.ViewportWindow() == s.MainWindow()) {
+            if (HWND select = GetDlgItem(s.MainWindow(), panel::kViewportSelectButton)) {
+                const bool shouldShow = !s.PlaybackActive();
+                if (shouldShow != (IsWindowVisible(select) != FALSE))
+                    ShowWindow(select, shouldShow ? SW_SHOW : SW_HIDE);
+            }
             for (int id : {panel::kViewportSelectButton, panel::kViewportModelCombo}) {
                 if (HWND control = GetDlgItem(s.MainWindow(), id);
                     control && IsWindowVisible(control) &&
