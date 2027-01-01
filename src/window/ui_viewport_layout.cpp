@@ -41,7 +41,8 @@ void SyncViewportMirrorControls(MMDApp* app) {
             }
         }
     }
-    if (!same) {
+    const bool dropped = SendMessageA(mirror, CB_GETDROPPEDSTATE, 0, 0) != 0;
+    if (!same && !dropped) {
         SendMessageA(mirror, CB_RESETCONTENT, 0, 0);
         for (int i = 0; i < count; ++i) {
             char text[256] = {};
@@ -50,7 +51,8 @@ void SyncViewportMirrorControls(MMDApp* app) {
         }
     }
     const int selection = static_cast<int>(SendMessageA(source, CB_GETCURSEL, 0, 0));
-    if (selection != static_cast<int>(SendMessageA(mirror, CB_GETCURSEL, 0, 0)))
+    if (!dropped &&
+        selection != static_cast<int>(SendMessageA(mirror, CB_GETCURSEL, 0, 0)))
         SendMessageA(mirror, CB_SETCURSEL, selection, 0);
 }
 
@@ -163,8 +165,14 @@ void LayoutViewportPanels(MMDApp* app) {
         move(panel::kViewportSelectButton,
              view.right - static_cast<int>(130 * scale),
              view.bottom - static_cast<int>(150 * scale), 70, 26);
-        ShowWindow(GetDlgItem(window, panel::kViewportModelCombo), SW_SHOW);
-        ShowWindow(GetDlgItem(window, panel::kViewportSelectButton), SW_SHOW);
+        for (int id : {panel::kViewportModelCombo, panel::kViewportSelectButton}) {
+            HWND control = GetDlgItem(window, id);
+            if (!control)
+                continue;
+            EnableWindow(control, TRUE);
+            SetWindowPos(control, HWND_TOP, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        }
         SyncViewportMirrorControls(app);
     }
 

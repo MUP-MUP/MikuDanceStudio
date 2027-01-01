@@ -234,6 +234,22 @@ void HandleComboSelection(MMDApp& app, HWND combo) {
 } // namespace
 
 void CommandDispatch(HWND sender, WPARAM command) {
+    // Viewport mirrors first, explicitly: their IDs (912/913) sit
+    // outside every panel-ID range in DispatchCommand, so routing
+    // them through the generic path left them dead in build #81.
+    if (LOWORD(command) == panel::kViewportSelectButton &&
+        HIWORD(command) == BN_CLICKED) {
+        CheckDlgButton(g_Block->MainWindow(), panel::kBoneSelectRadio, BST_CHECKED);
+        SendMessageW(g_Block->MainWindow(), WM_COMMAND, panel::kBoneSelectRadio, 0);
+        SyncViewportMirrorControls(g_Block);
+        return;
+    }
+    if (LOWORD(command) == panel::kViewportModelCombo &&
+        (HIWORD(command) == CBN_SELCHANGE || HIWORD(command) == CBN_SELENDOK)) {
+        HandleComboSelection(*g_Block, sender);
+        SyncViewportMirrorControls(g_Block);
+        return;
+    }
     if (HIWORD(command) == CBN_DROPDOWN &&
         LOWORD(command) == panel::kViewportModelCombo)
         SyncViewportMirrorControls(g_Block);

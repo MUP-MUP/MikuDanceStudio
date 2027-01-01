@@ -313,7 +313,9 @@ void FrameDriver(MMDApp* app) {
             s.ViewportWindow() == s.MainWindow()) {
             for (int id : {panel::kViewportSelectButton, panel::kViewportModelCombo}) {
                 if (HWND control = GetDlgItem(s.MainWindow(), id);
-                    control && IsWindowVisible(control))
+                    control && IsWindowVisible(control) &&
+                    !(id == panel::kViewportModelCombo &&
+                      SendMessageA(control, CB_GETDROPPEDSTATE, 0, 0)))
                     RedrawWindow(control, nullptr, nullptr,
                                  RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
             }

@@ -45,6 +45,7 @@ namespace {
 
 HMENU g_scriptMenu = nullptr;
 HMENU g_optionsMenu = nullptr;
+HMENU g_bgMenu = nullptr; // ビュー背景色 (top level, left of 物理演算)
 HMENU g_viewMenu = nullptr; // 表示 (rebuilt below; hosts カメラ小窓)
 HMENU g_fileMenu = nullptr;
 HMENU g_modelLocationMenu = nullptr; // ファイル > モデルの保存場所を開く
@@ -1185,8 +1186,28 @@ bool HandleDarkMenuDrawItem(void* drawItemStruct) {
             DrawTextW(dc, display.c_str() + tab + 1, -1, &accelRect,
                       DT_RIGHT | DT_VCENTER | DT_SINGLELINE | prefixFlag);
         }
-        // Submenu arrow: Windows draws it itself after owner-draw;
-        // drawing our own here produced a double triangle.
+        if (item->hasSubmenu) {
+            // Windows draws its own (black) submenu arrow after
+            // owner-draw. Draw a white one, then exclude the arrow
+            // area from the DC clip so the system arrow is clipped
+            // away instead of doubling / staying black on charcoal.
+            const int cx = rect.right - 12;
+            const int cy = (rect.top + rect.bottom) / 2;
+            POINT tri[3] = {{cx - 3, cy - 4}, {cx - 3, cy + 4}, {cx + 2, cy}};
+            HBRUSH brush = CreateSolidBrush(
+                disabled ? kMenuDisabled : RGB(0xFF, 0xFF, 0xFF));
+            HPEN pen = CreatePen(PS_SOLID, 1,
+                                 disabled ? kMenuDisabled : RGB(0xFF, 0xFF, 0xFF));
+            HGDIOBJ oldBrush = SelectObject(dc, brush);
+            HGDIOBJ oldPen = SelectObject(dc, pen);
+            Polygon(dc, tri, 3);
+            SelectObject(dc, oldBrush);
+            SelectObject(dc, oldPen);
+            DeleteObject(brush);
+            DeleteObject(pen);
+            ExcludeClipRect(dc, rect.right - 20, rect.top, rect.right,
+                            rect.bottom);
+        }
     }
     SelectObject(dc, oldFont);
     return true;
@@ -1248,10 +1269,12 @@ void SyncCustomMenuChecks(MMDApp* app) {
         CheckMenuItem(g_viewMenu, MDS_CMD_TOGGLE_CAMERA_PIP,
                       MF_BYCOMMAND | (g_cameraPipEnabled ? MF_CHECKED : MF_UNCHECKED));
     }
-    if (g_optionsMenu) {
+    if (g_bgMenu) {
         const int mode = LoadBgMode(*app);
-        CheckMenuRadioItem(g_optionsMenu, MDS_CMD_BG_WHITE, MDS_CMD_BG_BLACK,
+        CheckMenuRadioItem(g_bgMenu, MDS_CMD_BG_WHITE, MDS_CMD_BG_BLACK,
                            MDS_CMD_BG_WHITE + static_cast<UINT>(mode), MF_BYCOMMAND);
+    }
+    if (g_optionsMenu) {
         const int minutes = LoadAutosaveMinutes(*app);
         const UINT autosaveId = minutes == 0    ? MDS_CMD_AUTOSAVE_OFF
                                 : minutes == 1  ? MDS_CMD_AUTOSAVE_1MIN
@@ -1439,12 +1462,11 @@ void SetupCustomMenus(MMDApp* app) {
     AppendMenuW(g_optionsMenu, MF_STRING, MDS_CMD_SETTINGS,
                 english ? L"Settings" : L"設定");
     HMENU bgMenu = CreatePopupMenu();
+    g_bgMenu = bgMenu;
     AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_WHITE, english ? L"White" : L"白");
     AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_GRAY, english ? L"Gray" : L"グレー");
     AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_DARK_GRAY, english ? L"Dark gray" : L"ダークグレー");
     AppendMenuW(bgMenu, MF_STRING, MDS_CMD_BG_BLACK, english ? L"Black" : L"黒");
-    AppendMenuW(g_optionsMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(bgMenu),
-                english ? L"Viewport background" : L"ビュー背景色");
     HMENU autosaveMenu = CreatePopupMenu();
     AppendMenuW(autosaveMenu, MF_STRING, MDS_CMD_AUTOSAVE_OFF, english ? L"Off" : L"オフ");
     AppendMenuW(autosaveMenu, MF_STRING, MDS_CMD_AUTOSAVE_1MIN, english ? L"1 min" : L"1分");
@@ -1526,6 +1548,8 @@ void SetupCustomMenus(MMDApp* app) {
                 topLabel(1, english ? L"Edit(&D)" : L"編集(&D)"));
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(newView),
                 topLabel(2, english ? L"View(&V)" : L"表示(&V)"));
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(bgMenu),
+                english ? L"Viewport background" : L"ビュー背景色");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(newPhysics),
                 topLabel(5, english ? L"Physics(&P)" : L"物理演算(&P)"));
     AppendMenuW(menu, MF_STRING | MF_RIGHTJUSTIFY, MDS_CMD_EXPORT_ALEMBIC, L"Alembic");

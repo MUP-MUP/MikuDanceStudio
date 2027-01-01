@@ -328,7 +328,10 @@ void BoneEditModes(MMDApp* app) {
         return;
     if (mode >= Drag::AxisMoveX && mode <= Drag::AxisMoveZ) {
         MoveAlongAxis(*app, *model, int(mode) - int(Drag::AxisMoveX));
-    } else if (mode >= Drag::BoneMoveHorizontal) {
+    } else if (mode >= Drag::BoneMoveHorizontal && mode <= Drag::BoneMoveScreenPlane) {
+        // GizmoRotateX..Z (19..21) are numerically above BoneMove*, so
+        // this range must be bounded or gizmo drags fall into MoveInView
+        // and never rotate (build #81 bug).
         MoveInView(*app, *model, mode);
     } else {
         const auto& active = model->boneTable[model->selectedBone];

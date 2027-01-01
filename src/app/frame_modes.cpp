@@ -78,7 +78,7 @@ ViewportToolAction ViewportToolAtPoint(MMDApp* app, int clientWidth) {
              app->EditMode() == ViewportEditMode::Rotate) &&
             RotationGizmo().visible) {
             const auto& gizmo = RotationGizmo();
-            float best = 8.0f * 8.0f; // within 8 px of a ring
+            float best = 12.0f * 12.0f; // within 12 px of a ring
             int bestAxis = -1;
             for (int axis = 0; axis < 3; ++axis) {
                 for (int i = 0; i < 64; ++i) {
@@ -481,8 +481,33 @@ void ConsumeFrameInput(MMDApp* app) {
     }
     ConsumeKeyboardInput(app);
 
-    if (!industryNavigation && app->LeftMouseButtonState() == key::Pressed &&
-        ViewportInputEnabled(*app))
+    // Clicks on the viewport mirror controls (選択 button / モデル操作
+    // combo) must not also start a viewport drag / bone pick: the poll
+    // sees VK_LBUTTON even though the child control owns the click.
+    bool overMirrorControl = false;
+    if (HWND main = app->MainWindow()) {
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        ScreenToClient(main, &cursor);
+        for (int id : {panel::kViewportSelectButton, panel::kViewportModelCombo}) {
+            HWND control = GetDlgItem(main, id);
+            if (!control || !IsWindowVisible(control))
+                continue;
+            RECT rect{};
+            GetWindowRect(control, &rect);
+            MapWindowPoints(nullptr, main, reinterpret_cast<POINT*>(&rect), 2);
+            // Combo height includes the dropdown list area; only the
+            // closed field (top ~24px) counts when not dropped down.
+            if (id == panel::kViewportModelCombo &&
+                !SendMessageA(control, CB_GETDROPPEDSTATE, 0, 0))
+                rect.bottom = rect.top + 24;
+            if (cursor.x >= rect.left && cursor.x < rect.right &&
+                cursor.y >= rect.top && cursor.y < rect.bottom)
+                overMirrorControl = true;
+        }
+    }
+    if (!industryNavigation && !overMirrorControl &&
+        app->LeftMouseButtonState() == key::Pressed && ViewportInputEnabled(*app))
         BeginViewportToolDrag(app, operation);
 
     if (app->state.cameraFollowWheelRefreshPending) {
@@ -526,7 +551,7 @@ void UpdateViewportDrag(MMDApp* app) {
     // Consume the full delta before recentering for the next axis drag step.
     const bool axis =
         (mode >= ViewportDragMode::AxisRotateX && mode <= ViewportDragMode::AxisRotateZ) ||
-        mode >= ViewportDragMode::AxisMoveX;
+        (mode >= ViewportDragMode::AxisMoveX && mode <= ViewportDragMode::AxisMoveZ);
     const RECT& view = app->ViewportRect();
     if (axis && !app->state.mouseJumped && (app->MouseY() < 0 || app->MouseY() > view.bottom)) {
         app->PreviousMouseX() = app->MouseX() = (view.left + view.right) / 2;
